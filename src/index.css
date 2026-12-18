@@ -1,0 +1,302 @@
+@import "tailwindcss";
+
+/* ============================================
+   خط ثمانية (Thmanyah Sans) - محلي بالكامل
+   ============================================ */
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./assets/fonts/ThmanyahSans-Light.otf") format("opentype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./assets/fonts/ThmanyahSans-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./assets/fonts/ThmanyahSans-Medium.otf") format("opentype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./assets/fonts/ThmanyahSans-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./assets/fonts/ThmanyahSans-Black.otf") format("opentype");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ============================================
+   متغيرات الهوية البصرية (قابلة للتعديل من هنا)
+   ============================================ */
+:root {
+  --nx-bg: #f7f8fa;
+  --nx-surface: #ffffff;
+  --nx-surface-muted: #f2f4f7;
+  --nx-border: #e6e9ef;
+  --nx-border-strong: #d4d9e2;
+
+  --nx-primary: #0f1f38;
+  --nx-primary-hover: #182c4c;
+  --nx-primary-soft: #eef2f7;
+
+  --nx-accent: #0f8a65;
+  --nx-accent-hover: #0c7455;
+  --nx-accent-soft: #e7f5f0;
+
+  --nx-gold: #c69c4e;
+  --nx-gold-soft: #f9f3e6;
+  --nx-gold-dark: #9c7632;
+
+  --nx-text: #111827;
+  --nx-text-secondary: #6b7280;
+  --nx-text-tertiary: #9ca3af;
+
+  --nx-success: #0f8a65;
+  --nx-success-soft: #e7f5f0;
+  --nx-warning: #b45309;
+  --nx-warning-soft: #fef3c7;
+  --nx-danger: #b42318;
+  --nx-danger-soft: #fef3f2;
+  --nx-info: #1d4ed8;
+  --nx-info-soft: #eff6ff;
+
+  --nx-radius-card: 18px;
+  --nx-radius-control: 12px;
+  --nx-shadow-soft: 0 1px 2px rgba(15, 31, 56, 0.04), 0 4px 16px rgba(15, 31, 56, 0.03);
+  --nx-shadow-card: 0 1px 3px rgba(15, 31, 56, 0.05), 0 10px 30px -12px rgba(15, 31, 56, 0.08);
+  --nx-shadow-float: 0 16px 40px -8px rgba(15, 31, 56, 0.16);
+}
+
+@theme inline {
+  --font-sans: "Thmanyah Sans", system-ui, -apple-system, sans-serif;
+  --color-nx-bg: var(--nx-bg);
+  --color-nx-surface: var(--nx-surface);
+  --color-nx-muted: var(--nx-surface-muted);
+  --color-nx-border: var(--nx-border);
+  --color-nx-primary: var(--nx-primary);
+  --color-nx-accent: var(--nx-accent);
+  --color-nx-gold: var(--nx-gold);
+  --color-nx-text: var(--nx-text);
+  --color-nx-secondary: var(--nx-text-secondary);
+}
+
+@layer base {
+  html {
+    font-family: "Thmanyah Sans", system-ui, -apple-system, sans-serif;
+    direction: rtl;
+    background-color: var(--nx-bg);
+    color: var(--nx-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: "Thmanyah Sans", system-ui, -apple-system, sans-serif;
+    background-color: var(--nx-bg);
+    color: var(--nx-text);
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* البطاقات الهادئة */
+.nx-card {
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-border);
+  border-radius: var(--nx-radius-card);
+  box-shadow: var(--nx-shadow-soft);
+}
+
+.nx-card-dark {
+  background: linear-gradient(145deg, #0f1f38 0%, #162a4a 100%);
+  border: 1px solid rgba(198, 156, 78, 0.28);
+  border-radius: var(--nx-radius-card);
+  box-shadow: 0 12px 32px -12px rgba(15, 31, 56, 0.35);
+}
+
+/* شريط تمرير رفيع وهادئ */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d4d9e2;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b0b8c5;
+}
+
+/* إخفاء شريط التمرير للأشرطة الأفقية على الجوال */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* هوامش الأمان لشريط الجوال السفلي */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* تأثير iOS 26 Liquid Glass للجزيرة العائمة السفلية */
+.liquid-glass-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(247, 248, 250, 0.62) 100%
+  );
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 18px 42px -10px rgba(15, 31, 56, 0.22),
+    0 4px 12px rgba(15, 31, 56, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(15, 31, 56, 0.06);
+  will-change: transform;
+}
+
+.liquid-glass-lens {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(238, 242, 247, 0.85) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 6px 16px -4px rgba(15, 31, 56, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.liquid-glass-popover {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(247, 248, 250, 0.82) 100%
+  );
+  backdrop-filter: blur(32px) saturate(185%);
+  -webkit-backdrop-filter: blur(32px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 24px 56px -14px rgba(15, 31, 56, 0.26),
+    0 4px 14px rgba(15, 31, 56, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 1);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass-dock,
+  .liquid-glass-popover {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #ffffff;
+    border-color: #d4d9e2;
+  }
+}
+
+/* خط توقيع مكتوب أنيق للعقد */
+.signature-script {
+  font-family: "Thmanyah Sans", Georgia, serif;
+  font-weight: 700;
+  font-style: italic;
+  letter-spacing: 0.02em;
+}
+
+/* احترام تفضيل تقليل الحركة */
+@keyframes nx-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.nx-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: nx-marquee 30s linear infinite;
+}
+
+.nx-marquee-wrapper:hover .nx-marquee-track {
+  animation-play-state: paused;
+}
+
+.nx-marquee-mask {
+  mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-marquee-track {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* أنماط الطباعة لتصدير عقد التوثيق والتقارير PDF */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
