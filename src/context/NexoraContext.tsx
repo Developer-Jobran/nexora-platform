@@ -164,11 +164,10 @@ export const DEMO_PERSONAS: {
 export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<NexoraDatabase>(() => loadDatabase());
   const [session, setSession] = useState<ActiveSession>({
-    persona: 'active_shareholder',
-    userType: 'shareholder',
-    shareholderId: 'sh_active_1',
+    persona: 'guest',
+    userType: 'guest',
   });
-  const [route, setRouteState] = useState<AppRoute>('portal_overview');
+  const [route, setRouteState] = useState<AppRoute>('landing');
   const [selectedOpportunityId, setSelectedOpportunityId] = useState<string | null>(null);
 
   useEffect(() => {
