@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import React, { useRef, useState } from 'react';
+import { AnimatePresence, motion, useScroll, useSpring, useTransform } from 'motion/react';
 import {
   ArrowLeft,
   Briefcase,
@@ -193,6 +193,18 @@ export const LandingPage: React.FC = () => {
   const [simAmount, setSimAmount] = useState(250);
   const [simSupplyPct, setSimSupplyPct] = useState(32);
 
+  // شريط تقدم القراءة العلوي + Parallax هادئ على موك أب الهيرو
+  const { scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, { stiffness: 180, damping: 28, restDelta: 0.001 });
+  const heroRef = useRef<HTMLElement | null>(null);
+  const { scrollYProgress: heroScroll } = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const phoneParallaxY = useTransform(heroScroll, [0, 1], [0, -34]);
+  const badgeLeftY = useTransform(heroScroll, [0, 1], [0, -56]);
+  const badgeRightY = useTransform(heroScroll, [0, 1], [0, -22]);
+
   // نموذج التواصل
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -227,10 +239,19 @@ export const LandingPage: React.FC = () => {
 
   return (
     <div className="overflow-x-clip">
+      {/* شريط تقدم القراءة العلوي الرفيع */}
+      <motion.div
+        style={{ scaleX: smoothProgress, transformOrigin: '100% 50%' }}
+        className="fixed top-0 right-0 left-0 h-[2.5px] z-50 bg-gradient-to-l from-[#0F8A65] via-[#34D399] to-[#C69C4E] pointer-events-none"
+      />
+
       {/* ============================================
           1. قسم الهيرو — الطاقة الشمسية + موك أب iPhone PNG شفاف
           ============================================ */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-[#091426] via-[#0F1F38] to-[#162B4D] text-white pt-28 pb-16 sm:pt-32 sm:pb-24">
+      <section
+        ref={heroRef}
+        className="relative overflow-hidden bg-gradient-to-b from-[#081222] via-[#0F1F38] to-[#152B4D] text-white pt-28 pb-16 sm:pt-32 sm:pb-24"
+      >
         <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_18%_25%,rgba(15,138,101,0.18),transparent_42%),radial-gradient(circle_at_82%_75%,rgba(198,156,78,0.14),transparent_40%)]" />
 
         <div className="relative max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-12 lg:gap-8 items-center">
@@ -281,17 +302,17 @@ export const LandingPage: React.FC = () => {
             </div>
           </motion.div>
 
-          {/* موك أب iPhone الحقيقي PNG الشفاف */}
+          {/* موك أب iPhone الحقيقي PNG الشفاف مع Parallax هادئ */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
+            style={{ y: phoneParallaxY }}
             transition={{ duration: 0.55, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
             className="lg:col-span-6 flex justify-center"
           >
             <div className="relative w-full max-w-[330px] pt-2">
               <motion.div
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
+                style={{ y: badgeRightY }}
                 className="hidden sm:flex flex-col items-center gap-2 p-3.5 rounded-2xl bg-white text-[#0F1F38] shadow-[0_18px_40px_-10px_rgba(0,0,0,0.28)] absolute -right-24 lg:-right-28 top-24 z-20 w-[112px]"
               >
                 <div className="w-10 h-10 rounded-full bg-[#F9F3E6] flex items-center justify-center text-[#9C7632]">
@@ -301,14 +322,13 @@ export const LandingPage: React.FC = () => {
               </motion.div>
 
               <motion.div
-                animate={{ y: [0, 6, 0] }}
-                transition={{ duration: 5.6, repeat: Infinity, ease: 'easeInOut' }}
+                style={{ y: badgeLeftY }}
                 className="hidden sm:flex flex-col items-center gap-2 p-3.5 rounded-2xl bg-white text-[#0F1F38] shadow-[0_18px_40px_-10px_rgba(0,0,0,0.28)] absolute -left-24 lg:-left-28 bottom-20 z-20 w-[114px]"
               >
                 <div className="w-10 h-10 rounded-full bg-[#EDF5F2] flex items-center justify-center text-[#0F8A65]">
                   <MapPin className="w-5 h-5" strokeWidth={1.75} />
                 </div>
-                <div className="text-[11px] font-bold text-center leading-tight">4 دول تشغيل</div>
+                <div className="text-[11px] font-bold text-center leading-tight">توسّع إقليمي</div>
               </motion.div>
 
               <RealIphoneMockup>
@@ -434,12 +454,12 @@ export const LandingPage: React.FC = () => {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div className="space-y-1.5">
-              <div className="text-xs font-bold text-[#0F8A65]">انتشارنا الجغرافي</div>
+              <div className="text-xs font-bold text-[#0F8A65]">الانتشار والتوسّع</div>
               <h2 className="text-2xl sm:text-4xl font-bold text-[#0F1F38]">
-                مقرّنا أبوظبي — ومشاريعنا في 4 أسواق عالية الطلب
+                مقرّنا أبوظبي — وقنوات توريد مفتوحة نحو توسّع أوسع
               </h2>
               <p className="text-xs sm:text-sm text-[#6B7280] max-w-2xl leading-7">
-                اضغط على أي دولة في الخريطة لعرض تفاصيل الوكلاء المعتمدين وعدد مشاريع التوريد والتركيب القائمة منذ انطلاقنا عام 2025.
+                انطلقنا عام 2025 من أبوظبي وفتحنا قنوات توريد وتركيب في سوريا واليمن وإثيوبيا والسودان، مع خطط توسعية قريبة ومستقبلية لتغطية أسواق إقليمية جديدة.
               </p>
             </div>
           </div>
@@ -558,32 +578,48 @@ export const LandingPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* جدول الشرائح الواضح */}
+                {/* جدول الشرائح التفاعلي (الضغط يضبط الحاسبة فوراً) */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                  {SOLAR_BASIC_TIERS.map((tier) => (
-                    <div
-                      key={tier.minAmount}
-                      className="rounded-2xl bg-[#F7F8FA] border border-[#E6E9EF] p-3.5 text-center space-y-1"
-                    >
-                      <div className="text-[11px] font-semibold text-[#6B7280] tabular-nums" dir="ltr">
-                        {tier.maxAmount === null
-                          ? `$${tier.minAmount}+`
-                          : tier.minAmount === tier.maxAmount
-                          ? `$${tier.minAmount}`
-                          : `$${tier.minAmount}–$${tier.maxAmount}`}
-                      </div>
-                      <div className="text-xl font-black text-[#0F1F38] tabular-nums" dir="ltr">
-                        {tier.returnPercent}%
-                      </div>
-                      <div className="text-[10px] text-[#0F8A65] font-semibold">
-                        {tier.durationMonths} أشهر
-                      </div>
-                    </div>
-                  ))}
+                  {SOLAR_BASIC_TIERS.map((tier) => {
+                    const selected = simMode === 'basic' && matchedTier.minAmount === tier.minAmount;
+                    return (
+                      <motion.button
+                        key={tier.minAmount}
+                        type="button"
+                        whileHover={{ y: -3 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => {
+                          setSimMode('basic');
+                          setSimAmount(tier.minAmount);
+                          document.getElementById('calculator')?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className={cn(
+                          'rounded-2xl border p-3.5 text-center space-y-1 transition-all',
+                          selected
+                            ? 'bg-[#0F1F38] text-white border-[#0F1F38] shadow-md'
+                            : 'bg-[#F7F8FA] text-[#0F1F38] border-[#E6E9EF] hover:border-[#0F8A65]'
+                        )}
+                      >
+                        <div className={cn('text-[11px] font-semibold tabular-nums', selected ? 'text-white/70' : 'text-[#6B7280]')} dir="ltr">
+                          {tier.maxAmount === null
+                            ? `$${tier.minAmount}+`
+                            : tier.minAmount === tier.maxAmount
+                            ? `$${tier.minAmount}`
+                            : `$${tier.minAmount}–$${tier.maxAmount}`}
+                        </div>
+                        <div className="text-xl font-black tabular-nums" dir="ltr">
+                          {tier.returnPercent}%
+                        </div>
+                        <div className={cn('text-[10px] font-semibold', selected ? 'text-[#34D399]' : 'text-[#0F8A65]')}>
+                          {tier.durationMonths} أشهر
+                        </div>
+                      </motion.button>
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E6E9EF] text-xs text-[#6B7280]">
-                  <span>مثال: مساهمة $100 بعائد 15% لمدة 5 أشهر تُعيد لك $23 شهرياً (إجمالي $115).</span>
+                  <span>اضغط على أي شريحة لضبط الحاسبة مباشرة • مثال: مساهمة $100 بعائد 15% لمدة 5 أشهر تُعيد لك $23 شهرياً.</span>
                   <Button variant="primary" size="sm" icon={ArrowLeft} onClick={() => setRoute('auth')}>
                     سجّل للمساهمة
                   </Button>
@@ -591,12 +627,17 @@ export const LandingPage: React.FC = () => {
               </div>
             )}
 
-            {/* فرص التوريد القصيرة الأربع */}
+            {/* فرص التوريد القصيرة الأربع مع حركة Hover راقية */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {supplyOpps.map((opp) => (
-                <div
+              {supplyOpps.map((opp, idx) => (
+                <motion.div
                   key={opp.id}
-                  className="rounded-[22px] bg-[#0F1F38] text-white p-6 flex flex-col justify-between gap-5 border border-[#C69C4E]/30"
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  whileHover={{ y: -4 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.35, delay: idx * 0.05 }}
+                  className="rounded-[24px] bg-gradient-to-br from-[#0F1F38] to-[#152A4A] text-white p-6 flex flex-col justify-between gap-5 border border-white/10 hover:border-[#C69C4E]/55 shadow-[0_14px_34px_-16px_rgba(15,31,56,0.45)] transition-colors"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -641,7 +682,7 @@ export const LandingPage: React.FC = () => {
                       <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
                     </button>
                   </div>
-                </div>
+                </motion.div>
               ))}
             </div>
           </div>
@@ -651,7 +692,7 @@ export const LandingPage: React.FC = () => {
       {/* ============================================
           6. حاسبة العوائد والأقساط التفاعلية
           ============================================ */}
-      <section className="bg-white py-16 sm:py-20 border-b border-[#E6E9EF]">
+      <section id="calculator" className="bg-white py-16 sm:py-20 border-b border-[#E6E9EF]">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center space-y-2">
             <div className="text-xs font-bold text-[#0F8A65]">حاسبة استرشادية</div>
@@ -745,6 +786,66 @@ export const LandingPage: React.FC = () => {
                 <div className="text-xl font-black text-[#34D399] tabular-nums mt-1" dir="ltr">${simMonthly}</div>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ============================================
+          6.5. خارطة التوسع المستقبلية (2025 → 2027+)
+          ============================================ */}
+      <section className="bg-[#F7F8FA] border-b border-[#E6E9EF] py-16 sm:py-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-10">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-[#0F8A65]">الرؤية والمسار</div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#0F1F38]">خططنا التوسعية على المدى القريب والمستقبل</h2>
+            </div>
+            <span className="text-xs text-[#6B7280]">نمو تدريجي مبني على طلب فعلي في السوق</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 border-t border-[#E6E9EF] pt-8">
+            {[
+              {
+                year: '2025',
+                status: 'مكتملة',
+                title: 'التأسيس وبناء القنوات الأولى',
+                desc: 'انطلاق نيكسورا من أبوظبي، تجهيز نموذج التعاقد الموحّد، وفتح قنوات تواصل وتوريد أولية في الدول الأربع.',
+                dot: 'bg-[#0F8A65]',
+              },
+              {
+                year: '2026',
+                status: 'المرحلة الحالية',
+                title: 'التوسّع في القنوات الأربع',
+                desc: 'فتح المنصة أمام المساهمين لتكبير حجم شحنات التوريد والتركيب في سوريا واليمن وإثيوبيا والسودان.',
+                dot: 'bg-[#C69C4E]',
+              },
+              {
+                year: '2027+',
+                status: 'خطط مستقبلية',
+                title: 'أسواق ومشاريع أكبر',
+                desc: 'التوسع نحو أسواق إقليمية جديدة وإبرام عقود توريد تجارية وصناعية أكبر مع توسيع شبكة الوكلاء.',
+                dot: 'bg-[#0F1F38]',
+              },
+            ].map((phase, idx) => (
+              <motion.div
+                key={phase.year}
+                initial={{ opacity: 0, y: 14 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ duration: 0.35, delay: idx * 0.08 }}
+                className="space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className={cn('w-2.5 h-2.5 rounded-full', phase.dot)} />
+                    <span className="text-xl font-black text-[#0F1F38] tabular-nums">{phase.year}</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#6B7280]">{phase.status}</span>
+                </div>
+                <h3 className="text-base font-bold text-[#0F1F38]">{phase.title}</h3>
+                <p className="text-xs sm:text-sm text-[#6B7280] leading-7">{phase.desc}</p>
+              </motion.div>
+            ))}
           </div>
         </div>
       </section>

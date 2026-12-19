@@ -4,7 +4,7 @@
 import type { NexoraDatabase, Opportunity, ReturnTier } from '../types/nexora';
 import { createInitialMockDatabase } from '../data/mockData';
 
-const STORAGE_KEY = 'nexora_platform_db_v3';
+const STORAGE_KEY = 'nexora_platform_db_v4';
 
 export function resolveTierForAmount(opp: Opportunity, amount: number): ReturnTier {
   if (opp.tiers && opp.tiers.length > 0) {
