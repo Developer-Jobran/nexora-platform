@@ -228,7 +228,7 @@ export const PublicShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <div className="space-y-3">
               <NexoraLogo dark />
               <p className="text-xs text-white/60 leading-6 max-w-xs">
-                شركة استثمارات تأسست عام 2015، تركز على هيكلة محافظ مدروسة في الذهب والأصول الرقمية والأعمال المنتقاة ضمن بيئة تعاقدية واضحة.
+                شركة نيكسورا للطاقة الشمسية — مقرّنا أبوظبي منذ 2025، ننفّذ مشاريع توريد وتركيب عبر وكلائنا المعتمدين في سوريا واليمن وإثيوبيا والسودان.
               </p>
             </div>
 
@@ -263,7 +263,7 @@ export const PublicShell: React.FC<{ children: React.ReactNode }> = ({ children 
               <ul className="space-y-2 text-xs text-white/70">
                 <li>علاقات المساهمين</li>
                 <li dir="ltr" className="text-right">relations@nexora.example</li>
-                <li>الشرق الأوسط وشمال أفريقيا</li>
+                <li>أبوظبي — الإمارات العربية المتحدة</li>
               </ul>
             </div>
 

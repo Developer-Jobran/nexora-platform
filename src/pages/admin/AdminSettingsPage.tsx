@@ -222,7 +222,7 @@ export const AdminSettingsPage: React.FC = () => {
             <Button
               fullWidth
               variant="accent"
-              onClick={() => updateWithdrawalRules(Number(minWd) || 200, Number(feePct) || 2, procLabel)}
+              onClick={() => updateWithdrawalRules(Number(minWd) || 100, Number(feePct) || 2, procLabel)}
             >
               حفظ قواعد السحب
             </Button>
@@ -397,9 +397,9 @@ export const AdminSettingsPage: React.FC = () => {
               onExport: () =>
                 exportToCsv(
                   'nexora-shareholders.csv',
-                  ['الاسم', 'البريد', 'الحالة', 'المدينة', 'رصيد الإيداعات', 'رصيد الأرباح', 'رصيد معلّق'],
+                  ['الاسم', 'البريد', 'الحالة', 'المدينة', 'رصيد المحفظة', 'محتجز داخلياً'],
                   db.shareholders.map((s) => [
-                    s.fullName, s.email, s.status, s.kyc.city, s.wallet.depositBalance, s.wallet.profitBalance, s.wallet.pendingBalance,
+                    s.fullName, s.email, s.status, s.kyc.city, s.wallet.balance, s.wallet.heldBalance,
                   ])
                 ),
             },
@@ -429,9 +429,9 @@ export const AdminSettingsPage: React.FC = () => {
               onExport: () =>
                 exportToCsv(
                   'nexora-subscriptions.csv',
-                  ['الباقة', 'المبلغ', 'من الإيداعات', 'من الأرباح', 'العائد %', 'الأرباح المضافة', 'الحالة'],
+                  ['الباقة', 'المبلغ', 'العائد %', 'المستحق الكلي', 'المصروف فعلياً', 'الدفعات', 'الحالة'],
                   db.subscriptions.map((s) => [
-                    s.termsSnapshot.opportunityTitle, s.amount, s.fromDeposit, s.fromProfit, s.termsSnapshot.expectedReturnPercent, s.actualProfitAdded, s.status,
+                    s.termsSnapshot.opportunityTitle, s.amount, s.termsSnapshot.expectedReturnPercent, s.termsSnapshot.totalReturnAmount, s.actualPaidOut, `${s.paidInstallments}/${s.termsSnapshot.totalInstallments}`, s.status,
                   ])
                 ),
             },

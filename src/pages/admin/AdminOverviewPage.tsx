@@ -33,7 +33,7 @@ export const AdminOverviewPage: React.FC = () => {
     .reduce((acc, d) => acc + d.amount, 0);
 
   const totalProfitsDistributed = db.subscriptions.reduce(
-    (acc, s) => acc + s.actualProfitAdded,
+    (acc, s) => acc + s.actualPaidOut,
     0
   );
 
@@ -92,11 +92,11 @@ export const AdminOverviewPage: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-1.5">
-          <div className="text-xs font-medium text-[#6B7280]">الأرباح الموزّعة</div>
+          <div className="text-xs font-medium text-[#6B7280]">الدفعات والأرباح المصروفة</div>
           <div className="text-2xl font-black text-[#0F8A65]">
             <AnimatedNumber value={totalProfitsDistributed} suffix="USDT" />
           </div>
-          <div className="text-[11px] text-[#6B7280]">مضافة يدوياً إلى رصيد الأرباح</div>
+          <div className="text-[11px] text-[#6B7280]">مضافة يدوياً إلى المحافظ الموحّدة</div>
         </div>
 
         <div className="p-5 space-y-1.5">

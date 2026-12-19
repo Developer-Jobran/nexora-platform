@@ -1,6 +1,6 @@
 // ============================================
-// جميع الأنواع والكيانات الخاصة بمنصة نيكسورا
-// مصممة لتكون مطابقة لبنية Cloudflare D1 و R2 لاحقاً
+// أنواع وكيانات منصة «نيكسورا — الطاقة الشمسية»
+// محفظة موحّدة (بدون فصل إيداعات/أرباح، وبدون عرض المعلّق للعميل)
 // ============================================
 
 export type ShareholderStatus = 'pending_review' | 'active' | 'suspended';
@@ -8,8 +8,7 @@ export type ShareholderStatus = 'pending_review' | 'active' | 'suspended';
 export type OpportunityCategory = 'basic' | 'exceptional';
 export type OpportunityVisibility = 'visible' | 'hidden' | 'completed';
 export type OpportunityAmountMode = 'fixed' | 'range';
-
-export type PaymentSource = 'deposit' | 'profit' | 'split';
+export type PayoutMode = 'monthly_installments' | 'lump_sum';
 
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -68,21 +67,22 @@ export interface KycData {
   education: string;
   occupation: string;
   idType: IdDocumentType;
-  idFrontImage?: string; // R2 key لاحقاً - Data URL في البروتوتايب
+  idFrontImage?: string;
   idBackImage?: string;
   passportImage?: string;
   submittedAt?: string;
   contractSigned: boolean;
   contractSignedAt?: string;
   signatureMethod?: SignatureMethod;
-  signatureData?: string; // Data URL للتوقيع أو الاسم المكتوب
+  signatureData?: string;
   contractVersion: string;
 }
 
 export interface WalletBalances {
-  depositBalance: number; // رصيد الإيداعات (للمساهمة فقط)
-  profitBalance: number; // رصيد الأرباح (متاح للسحب أو المساهمة)
-  pendingBalance: number; // رصيد معلّق (قيد المراجعة)
+  /** رصيد المحفظة الموحّد المتاح للمساهم (للمساهمة أو السحب مباشرة) */
+  balance: number;
+  /** مبلغ محتجز داخلياً للنظام لطلبات معلّقة (لا يُعرض للمساهم) */
+  heldBalance: number;
 }
 
 export interface Shareholder {
@@ -98,21 +98,46 @@ export interface Shareholder {
   kyc: KycData;
 }
 
+export interface ReturnTier {
+  minAmount: number;
+  maxAmount: number | null; // null = مفتوح فأكثر
+  returnPercent: number;
+  durationMonths: number;
+  label: string;
+}
+
+export interface OperatingMarket {
+  id: string;
+  isoNumeric: string; // مطابق لـ world-atlas countries-110m
+  nameAr: string;
+  cityLabel: string;
+  role: 'hq' | 'agent';
+  coordinates: [number, number]; // [lng, lat]
+  agentsCount: number;
+  projectsCount: number;
+  capacityLabel: string;
+  summary: string;
+}
+
 export interface Opportunity {
   id: string;
   title: string;
   category: OpportunityCategory;
-  shortTeaser: string; // للزوار غير المسجلين فقط
-  fullDescription: string; // للمسجلين
-  sector: string;
+  shortTeaser: string;
+  fullDescription: string;
+  sector: string; // مثل: اليمن / سوريا / السودان / إثيوبيا / متعدد الدول
+  country?: string;
+  payoutMode: PayoutMode;
   amountMode: OpportunityAmountMode;
   fixedAmount?: number;
   minAmount?: number;
   maxAmount?: number;
   expectedReturnPercent: number;
   durationMonths: number;
-  payoutCycleLabel: string; // مثال: ربع سنوي / عند الاستحقاق
-  nextPayoutDate: string; // YYYY-MM-DD (يُستخدم لتنبيه الإدارة)
+  /** شرائح العائد للباقة الأساسية الواحدة */
+  tiers?: ReturnTier[];
+  payoutCycleLabel: string;
+  nextPayoutDate: string;
   maturityDate?: string;
   hasCap: boolean;
   maxSubscribers?: number;
@@ -125,9 +150,14 @@ export interface Opportunity {
 export interface BookingTermsSnapshot {
   opportunityTitle: string;
   category: OpportunityCategory;
+  payoutMode: PayoutMode;
   amount: number;
   expectedReturnPercent: number;
   durationMonths: number;
+  totalReturnAmount: number; // أصل المبلغ + الفائدة
+  expectedProfitOnly: number; // الفائدة الصافية فقط
+  installmentAmount: number; // القسط الشهري (أو كامل المبلغ إذا lump_sum)
+  totalInstallments: number; // 5–6 للأساسية أو 1 للفرص القصيرة
   payoutCycleLabel: string;
   nextPayoutDate: string;
   maturityDate?: string;
@@ -138,13 +168,12 @@ export interface Subscription {
   shareholderId: string;
   opportunityId: string;
   amount: number;
-  fromDeposit: number;
-  fromProfit: number;
-  paymentSource: PaymentSource;
   status: SubscriptionStatus;
   termsSnapshot: BookingTermsSnapshot;
-  actualProfitAdded: number;
-  expectedProfitAmount: number;
+  /** إجمالي ما أُعيد وأُضيف للمحفظة فعلياً (أصل + ربح) */
+  actualPaidOut: number;
+  /** عدد الأقساط/الدفعات المصرّح بها والموزّعة */
+  paidInstallments: number;
   startDate: string;
   endDate?: string;
   rejectionReason?: string;
@@ -191,16 +220,15 @@ export interface LedgerTransaction {
   shareholderId: string;
   type:
     | 'deposit_credit'
-    | 'withdrawal_hold'
+    | 'withdrawal_request'
     | 'withdrawal_refund'
     | 'withdrawal_paid'
-    | 'booking_hold'
+    | 'booking_deduct'
     | 'booking_approved'
     | 'booking_refund'
-    | 'profit_credit';
+    | 'payout_credit';
   amount: number;
-  bucket: 'deposit' | 'profit' | 'pending' | 'split';
-  direction: 'in' | 'out' | 'hold';
+  direction: 'in' | 'out';
   title: string;
   note?: string;
   referenceId?: string;
@@ -222,7 +250,7 @@ export type InboxMessageType =
 
 export interface InboxMessage {
   id: string;
-  shareholderId: string; // أو 'all' عند الإرسال
+  shareholderId: string;
   type: InboxMessageType;
   title: string;
   body: string;
@@ -356,4 +384,5 @@ export interface NexoraDatabase {
   staff: StaffMember[];
   settings: PlatformSettings;
   auditLogs: AuditLogEntry[];
+  markets: OperatingMarket[];
 }

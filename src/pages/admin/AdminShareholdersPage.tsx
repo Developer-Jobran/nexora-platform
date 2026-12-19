@@ -156,23 +156,17 @@ export const AdminShareholdersPage: React.FC = () => {
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-[#F7F8FA] border border-[#E6E9EF] text-center">
+                <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[#F7F8FA] border border-[#E6E9EF] text-center">
                   <div>
-                    <div className="text-[10px] text-[#6B7280]">إيداعات</div>
-                    <div className="text-xs font-bold text-[#0F1F38] tabular-nums mt-0.5">
-                      {formatUSDT(sh.wallet.depositBalance, false)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-[#6B7280]">أرباح</div>
+                    <div className="text-[10px] text-[#6B7280]">رصيد المحفظة</div>
                     <div className="text-xs font-bold text-[#0F8A65] tabular-nums mt-0.5">
-                      {formatUSDT(sh.wallet.profitBalance, false)}
+                      {formatUSDT(sh.wallet.balance, false)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-[#6B7280]">معلّق</div>
+                    <div className="text-[10px] text-[#6B7280]">محتجز داخلياً</div>
                     <div className="text-xs font-bold text-[#92400E] tabular-nums mt-0.5">
-                      {formatUSDT(sh.wallet.pendingBalance, false)}
+                      {formatUSDT(sh.wallet.heldBalance, false)}
                     </div>
                   </div>
                 </div>
@@ -195,9 +189,8 @@ export const AdminShareholdersPage: React.FC = () => {
                 <th className="py-3 px-4 font-semibold">المساهم</th>
                 <th className="py-3 px-4 font-semibold">الحالة</th>
                 <th className="py-3 px-4 font-semibold">النشاط</th>
-                <th className="py-3 px-4 font-semibold">الإيداعات</th>
-                <th className="py-3 px-4 font-semibold">الأرباح</th>
-                <th className="py-3 px-4 font-semibold">المعلّق</th>
+                <th className="py-3 px-4 font-semibold">رصيد المحفظة</th>
+                <th className="py-3 px-4 font-semibold">محتجز داخلياً</th>
                 <th className="py-3 px-4 font-semibold">إجراء</th>
               </tr>
             </thead>
@@ -214,9 +207,8 @@ export const AdminShareholdersPage: React.FC = () => {
                       <Badge tone={meta.tone} icon={meta.icon} className="text-[10px] py-0.5 px-2">{meta.label}</Badge>
                     </td>
                     <td className="py-3 px-4">{activeInvestorIds.has(sh.id) ? 'نشط' : 'خامل'}</td>
-                    <td className="py-3 px-4 tabular-nums font-semibold">{formatUSDT(sh.wallet.depositBalance)}</td>
-                    <td className="py-3 px-4 tabular-nums font-semibold text-[#0F8A65]">{formatUSDT(sh.wallet.profitBalance)}</td>
-                    <td className="py-3 px-4 tabular-nums font-semibold text-[#92400E]">{formatUSDT(sh.wallet.pendingBalance)}</td>
+                    <td className="py-3 px-4 tabular-nums font-semibold text-[#0F8A65]">{formatUSDT(sh.wallet.balance)}</td>
+                    <td className="py-3 px-4 tabular-nums font-semibold text-[#92400E]">{formatUSDT(sh.wallet.heldBalance)}</td>
                     <td className="py-3 px-4">
                       <Button size="sm" variant="secondary" onClick={() => setSelectedId(sh.id)}>
                         الملف

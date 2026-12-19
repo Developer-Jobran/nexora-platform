@@ -22,39 +22,30 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
     hasPermission,
   } = useNexora();
 
-  const opp =
-    db.opportunities.find((o) => o.id === selectedOpportunityId) ?? db.opportunities[0];
-
+  const opp = db.opportunities.find((o) => o.id === selectedOpportunityId) ?? db.opportunities[0];
   const activeSubs = useMemo(
     () => db.subscriptions.filter((s) => s.opportunityId === opp?.id && s.status === 'active'),
     [db.subscriptions, opp?.id]
   );
 
   const canDistribute = hasPermission('profits', 'approve_financial');
-
-  // حالة التوزيع الجماعي (مع إمكانية استثناء أو تعديل مبلغ أي مشترك)
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkDraft, setBulkDraft] = useState<
-    Record<string, { included: boolean; amount: number }>
-  >({});
+  const [bulkDraft, setBulkDraft] = useState<Record<string, { included: boolean; amount: number }>>({});
   const [bulkNote, setBulkNote] = useState('');
-
-  // التوزيع الفردي
   const [singleTarget, setSingleTarget] = useState<{ subId: string; name: string; amount: string } | null>(null);
 
   if (!opp) return null;
 
-  const getShName = (id: string) =>
-    db.shareholders.find((s) => s.id === id)?.fullName ?? 'مساهم';
+  const isMonthly = opp.payoutMode === 'monthly_installments';
+  const getShName = (id: string) => db.shareholders.find((s) => s.id === id)?.fullName ?? 'مساهم';
 
   const openBulkModal = () => {
     const draft: Record<string, { included: boolean; amount: number }> = {};
     for (const sub of activeSubs) {
-      const suggested = Math.round((sub.amount * sub.termsSnapshot.expectedReturnPercent) / 100);
-      draft[sub.id] = { included: true, amount: suggested };
+      draft[sub.id] = { included: true, amount: sub.termsSnapshot.installmentAmount };
     }
     setBulkDraft(draft);
-    setBulkNote('');
+    setBulkNote(isMonthly ? 'صرف قسط شهري (أصل + عائد)' : 'إغلاق صفقة التوريد وصرف المبلغ الكلي مع الفائدة');
     setBulkOpen(true);
   };
 
@@ -82,18 +73,17 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
   const handleExport = () => {
     exportToCsv(
       `subscribers-${opp.id}.csv`,
-      ['المساهم', 'المبلغ', 'من الإيداعات', 'من الأرباح', 'العائد المثبت %', 'الأرباح المضافة فعلياً', 'الاستحقاق'],
+      ['المساهم', 'المبلغ', 'العائد %', 'المستحق الكلي', 'المصروف فعلياً', 'الدفعات المصروفة'],
       activeSubs.map((s) => [
         getShName(s.shareholderId),
         s.amount,
-        s.fromDeposit,
-        s.fromProfit,
         s.termsSnapshot.expectedReturnPercent,
-        s.actualProfitAdded,
-        s.termsSnapshot.nextPayoutDate,
+        s.termsSnapshot.totalReturnAmount,
+        s.actualPaidOut,
+        `${s.paidInstallments}/${s.termsSnapshot.totalInstallments}`,
       ])
     );
-    toast.success('تم تصدير قائمة مشتركي الباقة بصيغة CSV');
+    toast.success('تم تصدير قائمة المشتركين CSV');
   };
 
   const totalCapital = activeSubs.reduce((acc, s) => acc + s.amount, 0);
@@ -112,32 +102,26 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B7280] hover:text-[#0F1F38]"
           >
             <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-            العودة للباقات والفرص
+            العودة للباقة وفرص التوريد
           </button>
           <h1 className="text-xl sm:text-2xl font-bold text-[#0F1F38]">{opp.title}</h1>
           <p className="text-xs sm:text-sm text-[#6B7280]">
-            قائمة المشتركين المستقلة • إجمالي رأس المال النشط: {formatUSDT(totalCapital)} • الموعد القادم: {formatDateAr(opp.nextPayoutDate)}
+            رأس المال النشط: {formatUSDT(totalCapital)} • {isMonthly ? 'صرف شهري (أصل + فائدة)' : 'دفعة واحدة عند التوريد'} • الموعد: {formatDateAr(opp.nextPayoutDate)}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" icon={Download} onClick={handleExport}>
-            تصدير CSV
-          </Button>
+          <Button size="sm" variant="secondary" icon={Download} onClick={handleExport}>تصدير CSV</Button>
           {canDistribute && activeSubs.length > 0 && (
             <Button size="sm" variant="accent" icon={Coins} onClick={openBulkModal}>
-              توزيع أرباح جماعي
+              {isMonthly ? 'صرف القسط الشهري جماعياً' : 'إغلاق التوريد وصرف الدفعة الكلية'}
             </Button>
           )}
         </div>
       </div>
 
       {activeSubs.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title="لا يوجد مشتركون نشطون في هذه الباقة"
-          description="عند قبول طلبات الحجز الخاصة بهذه الباقة ستظهر هنا قائمة المشتركين وأدوات توزيع الأرباح."
-        />
+        <EmptyState icon={Users} title="لا يوجد مشتركون نشطون" description="ستظهر هنا قائمة المشتركين وأدوات صرف الأقساط أو الدفعة الكلية." />
       ) : (
         <div className="nx-card overflow-x-auto">
           <table className="w-full text-right text-xs min-w-[740px]">
@@ -145,11 +129,11 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
               <tr>
                 <th className="py-3 px-4 font-semibold">المساهم</th>
                 <th className="py-3 px-4 font-semibold">مبلغ المساهمة</th>
-                <th className="py-3 px-4 font-semibold">مصدر الخصم</th>
-                <th className="py-3 px-4 font-semibold">النسبة المثبتة</th>
-                <th className="py-3 px-4 font-semibold">الأرباح المضافة فعلياً</th>
-                <th className="py-3 px-4 font-semibold">تاريخ البدء</th>
-                <th className="py-3 px-4 font-semibold">توزيع فردي</th>
+                <th className="py-3 px-4 font-semibold">النسبة</th>
+                <th className="py-3 px-4 font-semibold">الإجمالي المستحق</th>
+                <th className="py-3 px-4 font-semibold">المصروف فعلياً</th>
+                <th className="py-3 px-4 font-semibold">الدفعات</th>
+                <th className="py-3 px-4 font-semibold">صرف فردي</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6E9EF]">
@@ -159,31 +143,19 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
                   <tr key={sub.id} className="hover:bg-[#F7F8FA]/70">
                     <td className="py-3.5 px-4 font-bold text-[#0F1F38]">{name}</td>
                     <td className="py-3.5 px-4 tabular-nums font-bold">{formatUSDT(sub.amount)}</td>
-                    <td className="py-3.5 px-4 text-[#6B7280]">
-                      إيداعات: {formatUSDT(sub.fromDeposit, false)} / أرباح: {formatUSDT(sub.fromProfit, false)}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <Badge tone="navy">{sub.termsSnapshot.expectedReturnPercent}%</Badge>
-                    </td>
-                    <td className="py-3.5 px-4 tabular-nums font-bold text-[#0F8A65]">
-                      {formatUSDT(sub.actualProfitAdded)}
-                    </td>
-                    <td className="py-3.5 px-4 text-[#6B7280]">{formatDateAr(sub.startDate)}</td>
+                    <td className="py-3.5 px-4"><Badge tone="navy">{sub.termsSnapshot.expectedReturnPercent}%</Badge></td>
+                    <td className="py-3.5 px-4 tabular-nums font-semibold">{formatUSDT(sub.termsSnapshot.totalReturnAmount)}</td>
+                    <td className="py-3.5 px-4 tabular-nums font-bold text-[#0F8A65]">{formatUSDT(sub.actualPaidOut)}</td>
+                    <td className="py-3.5 px-4 tabular-nums">{sub.paidInstallments} / {sub.termsSnapshot.totalInstallments}</td>
                     <td className="py-3.5 px-4">
                       <Button
                         size="sm"
                         variant="secondary"
                         disabled={!canDistribute}
                         icon={Send}
-                        onClick={() =>
-                          setSingleTarget({
-                            subId: sub.id,
-                            name,
-                            amount: String(Math.round((sub.amount * sub.termsSnapshot.expectedReturnPercent) / 100)),
-                          })
-                        }
+                        onClick={() => setSingleTarget({ subId: sub.id, name, amount: String(sub.termsSnapshot.installmentAmount) })}
                       >
-                        إضافة ربح
+                        {isMonthly ? 'صرف قسط' : 'صرف الدفعة'}
                       </Button>
                     </td>
                   </tr>
@@ -194,12 +166,11 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
         </div>
       )}
 
-      {/* نافذة التوزيع الجماعي مع الاستثناء وتعديل المبلغ */}
       <ModalOrSheet
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
-        title="معاينة التوزيع الجماعي للأرباح"
-        subtitle="يمكنك استثناء أي مشترك أو تعديل مبلغ الربح له قبل التأكيد النهائي."
+        title={isMonthly ? 'معاينة صرف القسط الشهري' : 'معاينة صرف الدفعة الكلية للتوريد'}
+        subtitle="يمكنك استثناء أي مشترك أو تعديل المبلغ قبل التأكيد."
         maxWidth="2xl"
       >
         <form onSubmit={handleBulkConfirm} className="space-y-4">
@@ -207,97 +178,59 @@ export const AdminOpportunitySubscribersPage: React.FC = () => {
             {activeSubs.map((sub) => {
               const row = bulkDraft[sub.id] ?? { included: true, amount: 0 };
               return (
-                <div
-                  key={sub.id}
-                  className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
+                <div key={sub.id} className="p-3.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
                     <input
                       type="checkbox"
                       checked={row.included}
-                      onChange={(e) =>
-                        setBulkDraft((prev) => ({
-                          ...prev,
-                          [sub.id]: { ...row, included: e.target.checked },
-                        }))
-                      }
+                      onChange={(e) => setBulkDraft((prev) => ({ ...prev, [sub.id]: { ...row, included: e.target.checked } }))}
                       className="w-4 h-4 accent-[#0F8A65]"
                     />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#0F1F38] truncate">
-                        {getShName(sub.shareholderId)}
-                      </div>
+                      <div className="text-sm font-bold text-[#0F1F38] truncate">{getShName(sub.shareholderId)}</div>
                       <div className="text-[11px] text-[#6B7280] tabular-nums">
-                        مساهمة: {formatUSDT(sub.amount)} ({sub.termsSnapshot.expectedReturnPercent}%)
+                        أصل: {formatUSDT(sub.amount)} • دفعة {sub.paidInstallments + 1}/{sub.termsSnapshot.totalInstallments}
                       </div>
                     </div>
                   </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[#6B7280]">مبلغ الربح:</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      disabled={!row.included}
-                      value={row.amount}
-                      onChange={(e) =>
-                        setBulkDraft((prev) => ({
-                          ...prev,
-                          [sub.id]: { ...row, amount: Number(e.target.value) },
-                        }))
-                      }
-                      className={`${inputClass} w-32 h-9 tabular-nums`}
-                    />
-                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={!row.included}
+                    value={row.amount}
+                    onChange={(e) => setBulkDraft((prev) => ({ ...prev, [sub.id]: { ...row, amount: Number(e.target.value) } }))}
+                    className={`${inputClass} w-32 h-9 tabular-nums`}
+                  />
                 </div>
               );
             })}
           </div>
-
-          <FieldLabel label="ملاحظة الدورة (تُوثّق في السجل)" hint="اختياري">
-            <input
-              value={bulkNote}
-              onChange={(e) => setBulkNote(e.target.value)}
-              placeholder="مثال: توزيع أرباح الربع الرابع 2026"
-              className={inputClass}
-            />
+          <FieldLabel label="ملاحظة الدفعة">
+            <input value={bulkNote} onChange={(e) => setBulkNote(e.target.value)} className={inputClass} />
           </FieldLabel>
-
           <div className="flex items-center justify-between p-4 rounded-xl bg-[#E7F5F0] text-[#0C7455] text-sm font-bold">
-            <span>إجمالي الأرباح التي ستُضاف لرصيد الأرباح:</span>
+            <span>إجمالي المبلغ المُضاف للمحافظ:</span>
             <span className="tabular-nums">{formatUSDT(totalBulkSelected)}</span>
           </div>
-
-          <Button type="submit" variant="accent" fullWidth size="lg">
-            تأكيد التوزيع الجماعي وإشعار المساهمين
-          </Button>
+          <Button type="submit" variant="accent" fullWidth size="lg">تأكيد الصرف وإشعار المساهمين</Button>
         </form>
       </ModalOrSheet>
 
-      {/* نافذة التوزيع الفردي */}
-      <ModalOrSheet
-        open={Boolean(singleTarget)}
-        onClose={() => setSingleTarget(null)}
-        title="توزيع ربح فردي"
-        subtitle={singleTarget?.name}
-      >
+      <ModalOrSheet open={Boolean(singleTarget)} onClose={() => setSingleTarget(null)} title="صرف دفعة لمساهم واحد" subtitle={singleTarget?.name}>
         <form onSubmit={handleSingleConfirm} className="space-y-4">
-          <FieldLabel label="مبلغ الربح المضاف إلى رصيد الأرباح (USDT)" required>
+          <FieldLabel label="المبلغ المُضاف إلى المحفظة (USDT)" required>
             <input
               type="number"
               min="1"
               step="0.01"
               required
               value={singleTarget?.amount ?? ''}
-              onChange={(e) =>
-                singleTarget && setSingleTarget({ ...singleTarget, amount: e.target.value })
-              }
+              onChange={(e) => singleTarget && setSingleTarget({ ...singleTarget, amount: e.target.value })}
               className={`${inputClass} tabular-nums font-bold`}
             />
           </FieldLabel>
-          <Button type="submit" variant="accent" fullWidth size="lg">
-            تأكيد إضافة الربح وإرسال إشعار
-          </Button>
+          <Button type="submit" variant="accent" fullWidth size="lg">تأكيد الإضافة للمحفظة</Button>
         </form>
       </ModalOrSheet>
     </div>

@@ -20,18 +20,14 @@ export const AdminBookingsPage: React.FC = () => {
   const [reason, setReason] = useState('');
 
   const canApprove = hasPermission('bookings', 'approve_financial');
+  const getShName = (id: string) => db.shareholders.find((s) => s.id === id)?.fullName ?? 'مساهم';
 
-  const getShName = (id: string) =>
-    db.shareholders.find((s) => s.id === id)?.fullName ?? 'مساهم';
-
-  const list = db.subscriptions.filter((s) =>
-    filter === 'all' ? true : s.status === filter
-  );
-
+  const list = db.subscriptions.filter((s) => (filter === 'all' ? true : s.status === filter));
   const pendingCount = db.subscriptions.filter((s) => s.status === 'pending_review').length;
 
   const statusMeta = (status: string) => {
     if (status === 'active') return { label: 'مقبول ونشط', tone: 'success' as const, icon: CheckCircle2 };
+    if (status === 'completed') return { label: 'مكتمل', tone: 'navy' as const, icon: CheckCircle2 };
     if (status === 'rejected') return { label: 'مرفوض', tone: 'danger' as const, icon: XCircle };
     return { label: 'بانتظار القرار', tone: 'warning' as const, icon: Clock };
   };
@@ -53,7 +49,7 @@ export const AdminBookingsPage: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#0F1F38]">إدارة طلبات الحجز</h1>
           <p className="text-xs sm:text-sm text-[#6B7280] mt-1">
-            عند رفض أي طلب حجز يعود كل مبلغ تلقائياً إلى نفس الخانة الأصلية التي خُصم منها (إيداعات أو أرباح).
+            عند رفض أي طلب حجز يعود كامل المبلغ تلقائياً إلى المحفظة الموحّدة للمساهم.
           </p>
         </div>
         <PillTabs
@@ -62,7 +58,8 @@ export const AdminBookingsPage: React.FC = () => {
           onChange={setFilter}
           items={[
             { id: 'pending_review', label: 'المعلقة', count: pendingCount },
-            { id: 'active', label: 'المقبولة' },
+            { id: 'active', label: 'النشطة' },
+            { id: 'completed', label: 'المكتملة' },
             { id: 'rejected', label: 'المرفوضة' },
             { id: 'all', label: 'الكل' },
           ]}
@@ -70,11 +67,7 @@ export const AdminBookingsPage: React.FC = () => {
       </div>
 
       {list.length === 0 ? (
-        <EmptyState
-          icon={ClipboardCheck}
-          title="لا توجد طلبات حجز في هذا التصنيف"
-          description="عند تقديم المساهمين طلبات حجز جديدة ستظهر هنا للمراجعة والاعتماد."
-        />
+        <EmptyState icon={ClipboardCheck} title="لا توجد طلبات حجز" description="ستظهر هنا طلبات الحجز الجديدة للمراجعة والاعتماد." />
       ) : (
         <div className="space-y-4">
           {list.map((sub) => {
@@ -93,28 +86,34 @@ export const AdminBookingsPage: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-2xl bg-[#F7F8FA] border border-[#E6E9EF] text-xs">
                   <div>
-                    <div className="text-[#6B7280]">إجمالي الحجز</div>
+                    <div className="text-[#6B7280]">مبلغ المساهمة</div>
                     <div className="font-bold text-[#0F1F38] tabular-nums mt-0.5">{formatUSDT(sub.amount)}</div>
                   </div>
                   <div>
-                    <div className="text-[#6B7280]">من رصيد الإيداعات</div>
-                    <div className="font-bold text-[#0F1F38] tabular-nums mt-0.5">{formatUSDT(sub.fromDeposit)}</div>
-                  </div>
-                  <div>
-                    <div className="text-[#6B7280]">من رصيد الأرباح</div>
-                    <div className="font-bold text-[#0F8A65] tabular-nums mt-0.5">{formatUSDT(sub.fromProfit)}</div>
-                  </div>
-                  <div>
-                    <div className="text-[#6B7280]">الشروط المثبتة</div>
-                    <div className="font-bold mt-0.5">
+                    <div className="text-[#6B7280]">النسبة والمدة</div>
+                    <div className="font-bold text-[#0F8A65] mt-0.5">
                       {sub.termsSnapshot.expectedReturnPercent}% • {sub.termsSnapshot.durationMonths} أشهر
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#6B7280]">الإجمالي المستحق</div>
+                    <div className="font-bold text-[#0F1F38] tabular-nums mt-0.5">
+                      {formatUSDT(sub.termsSnapshot.totalReturnAmount)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#6B7280]">
+                      {sub.termsSnapshot.payoutMode === 'monthly_installments' ? 'القسط الشهري' : 'دفعة واحدة'}
+                    </div>
+                    <div className="font-bold tabular-nums mt-0.5">
+                      {formatUSDT(sub.termsSnapshot.installmentAmount)}
                     </div>
                   </div>
                 </div>
 
                 {sub.status === 'rejected' && sub.rejectionReason && (
                   <div className="text-xs text-[#B42318] bg-[#FEF3F2] px-3.5 py-2.5 rounded-xl">
-                    سبب الرفض: {sub.rejectionReason} — أُعيد المبلغ إلى نفس الخانة الأصلية.
+                    سبب الرفض: {sub.rejectionReason} — أُعيد المبلغ تلقائياً إلى محفظة المساهم.
                   </div>
                 )}
 
@@ -123,16 +122,8 @@ export const AdminBookingsPage: React.FC = () => {
                     <Button size="sm" variant="accent" icon={CheckCircle2} onClick={() => approveBooking(sub.id)}>
                       قبول وتثبيت الشروط
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      icon={XCircle}
-                      onClick={() => {
-                        setReason('');
-                        setRejectId(sub.id);
-                      }}
-                    >
-                      رفض وإرجاع المبالغ
+                    <Button size="sm" variant="danger" icon={XCircle} onClick={() => { setReason(''); setRejectId(sub.id); }}>
+                      رفض وإرجاع للمحفظة
                     </Button>
                   </div>
                 )}
@@ -146,22 +137,13 @@ export const AdminBookingsPage: React.FC = () => {
         open={Boolean(rejectId)}
         onClose={() => setRejectId(null)}
         title="رفض طلب الحجز"
-        subtitle="سيعود كل مبلغ تلقائياً إلى نفس الخانة التي خُصم منها (إيداعات أو أرباح)."
+        subtitle="سيعود كامل المبلغ تلقائياً إلى المحفظة الموحّدة للمساهم."
       >
         <form onSubmit={handleReject} className="space-y-4">
           <FieldLabel label="سبب الرفض" required>
-            <textarea
-              rows={3}
-              required
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="اكتب السبب الذي سيصل للمساهم في البريد الوارد..."
-              className={textareaClass}
-            />
+            <textarea rows={3} required value={reason} onChange={(e) => setReason(e.target.value)} className={textareaClass} />
           </FieldLabel>
-          <Button type="submit" variant="danger" fullWidth size="lg">
-            تأكيد الرفض وإرجاع الرصيد
-          </Button>
+          <Button type="submit" variant="danger" fullWidth size="lg">تأكيد الرفض وإرجاع الرصيد</Button>
         </form>
       </ModalOrSheet>
     </div>

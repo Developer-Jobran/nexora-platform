@@ -13,13 +13,17 @@ import type {
   NexoraDatabase,
   Opportunity,
   PaymentMethodConfig,
-  PaymentSource,
   RoleDefinition,
   Shareholder,
   StaffMember,
   TicketStatus,
 } from '../types/nexora';
-import { loadDatabase, resetDatabase, saveDatabase } from '../services/storageService';
+import {
+  loadDatabase,
+  resetDatabase,
+  resolveTierForAmount,
+  saveDatabase,
+} from '../services/storageService';
 import { formatUSDT, interpolateTemplate, uid } from '../utils/format';
 
 export type AppRoute =
@@ -51,9 +55,6 @@ interface ActionResult {
 interface BookingPayload {
   opportunityId: string;
   amount: number;
-  source: PaymentSource;
-  fromDeposit: number;
-  fromProfit: number;
 }
 
 interface DepositPayload {
@@ -91,12 +92,10 @@ interface NexoraContextValue {
   hasPermission: (moduleKey: AdminModuleKey, action?: AdminPermissionAction) => boolean;
   resetDemoData: () => void;
 
-  // المصادقة
   loginShareholder: (email: string) => ActionResult;
   registerShareholder: (fullName: string, email: string, password: string) => ActionResult;
   logoutToGuest: () => void;
 
-  // عمليات المساهم
   submitKycAndContract: (payload: Partial<KycData>) => ActionResult;
   submitDepositRequest: (payload: DepositPayload) => ActionResult;
   submitWithdrawalRequest: (payload: WithdrawalPayload) => ActionResult;
@@ -107,7 +106,6 @@ interface NexoraContextValue {
   replyToTicket: (ticketId: string, body: string, asAdmin?: boolean) => ActionResult;
   updateTicketStatus: (ticketId: string, status: TicketStatus) => void;
 
-  // عمليات الإدارة
   activateShareholder: (shareholderId: string) => ActionResult;
   suspendShareholder: (shareholderId: string, reason: string) => ActionResult;
   approveDeposit: (depositId: string) => ActionResult;
@@ -131,7 +129,6 @@ interface NexoraContextValue {
     body: string;
   }) => ActionResult;
 
-  // RBAC والإعدادات
   saveRole: (role: RoleDefinition) => ActionResult;
   deleteRole: (roleId: string) => ActionResult;
   saveStaff: (staff: StaffMember) => ActionResult;
@@ -152,12 +149,12 @@ export const DEMO_PERSONAS: {
   badge: string;
   group: 'public' | 'shareholder' | 'admin';
 }[] = [
-  { id: 'guest', label: 'زائر غير مسجل', subtitle: 'عرض تشويقي بدون أرقام دقيقة', badge: 'عام', group: 'public' },
-  { id: 'pending_shareholder', label: 'مساهم قيد المراجعة', subtitle: 'سارة الزهراني — العمليات المالية مقفلة', badge: 'قيد المراجعة', group: 'shareholder' },
-  { id: 'active_shareholder', label: 'مساهم مفعّل', subtitle: 'أحمد الشمري — محفظة كاملة ومساهمات', badge: 'مفعّل', group: 'shareholder' },
+  { id: 'guest', label: 'زائر غير مسجل', subtitle: 'الصفحة الرئيسية والباقات والفرص', badge: 'عام', group: 'public' },
+  { id: 'pending_shareholder', label: 'مساهم قيد المراجعة', subtitle: 'سارة الزهراني — العمليات مقفلة', badge: 'قيد المراجعة', group: 'shareholder' },
+  { id: 'active_shareholder', label: 'مساهم مفعّل', subtitle: 'أحمد الشمري — محفظة موحّدة ومشاريع', badge: 'مفعّل', group: 'shareholder' },
   { id: 'suspended_shareholder', label: 'مساهم غير مفعّل', subtitle: 'يوسف النعيمي — سحب تفعيل مع السبب', badge: 'موقوف', group: 'shareholder' },
   { id: 'admin_gm', label: 'مدير عام', subtitle: 'فيصل العتيبي — كامل الصلاحيات', badge: 'RBAC كامل', group: 'admin' },
-  { id: 'admin_finance', label: 'مدير مالي', subtitle: 'ريم المنصور — مالية وأرباح وحجوزات', badge: 'صلاحيات مالية', group: 'admin' },
+  { id: 'admin_finance', label: 'مدير مالي', subtitle: 'ريم المنصور — مالية ودفعات وحجوزات', badge: 'صلاحيات مالية', group: 'admin' },
   { id: 'admin_relations', label: 'علاقات المساهمين', subtitle: 'طارق الحربي — توثيق ورسائل وتذاكر', badge: 'علاقات', group: 'admin' },
 ];
 
@@ -204,17 +201,12 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const hasPermission = (moduleKey: AdminModuleKey, action: AdminPermissionAction = 'view') => {
     if (!currentRole) return false;
-    const allowed = currentRole.permissions[moduleKey] ?? [];
-    return allowed.includes(action);
+    return (currentRole.permissions[moduleKey] ?? []).includes(action);
   };
 
   const getActorMeta = () => {
-    if (currentStaff && currentRole) {
-      return { name: currentStaff.name, role: currentRole.name };
-    }
-    if (currentShareholder) {
-      return { name: currentShareholder.fullName, role: 'مساهم' };
-    }
+    if (currentStaff && currentRole) return { name: currentStaff.name, role: currentRole.name };
+    if (currentShareholder) return { name: currentShareholder.fullName, role: 'مساهم' };
     return { name: 'النظام', role: 'تلقائي' };
   };
 
@@ -247,18 +239,15 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     extra?: { receiptImage?: string; txId?: string; amount?: number }
   ) => {
     const tpl = draft.settings.templates.find((t) => t.key === key);
-    const title = tpl ? interpolateTemplate(tpl.title, vars) : 'إشعار من نيكسورا';
-    const body = tpl ? interpolateTemplate(tpl.body, vars) : '';
-    const senderName = currentStaff ? `${currentStaff.name} — نيكسورا` : 'إدارة نيكسورا';
     return {
       id: uid('msg'),
       shareholderId,
       type: key as InboxMessageType,
-      title,
-      body,
+      title: tpl ? interpolateTemplate(tpl.title, vars) : 'إشعار من نيكسورا',
+      body: tpl ? interpolateTemplate(tpl.body, vars) : '',
       read: false,
       createdAt: new Date().toISOString(),
-      senderName,
+      senderName: currentStaff ? `${currentStaff.name} — نيكسورا` : 'إدارة نيكسورا',
       receiptImage: extra?.receiptImage,
       txId: extra?.txId,
       amount: extra?.amount,
@@ -270,39 +259,27 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSession({ persona, userType: 'guest' });
       setRoute('landing');
       toast.success('تم التبديل إلى عرض: زائر غير مسجل');
-      return;
-    }
-    if (persona === 'pending_shareholder') {
+    } else if (persona === 'pending_shareholder') {
       setSession({ persona, userType: 'shareholder', shareholderId: 'sh_pending_1' });
       setRoute('portal_overview');
       toast.success('تم التبديل إلى: سارة الزهراني (قيد المراجعة)');
-      return;
-    }
-    if (persona === 'active_shareholder') {
+    } else if (persona === 'active_shareholder') {
       setSession({ persona, userType: 'shareholder', shareholderId: 'sh_active_1' });
       setRoute('portal_overview');
       toast.success('تم التبديل إلى: أحمد الشمري (مساهم مفعّل)');
-      return;
-    }
-    if (persona === 'suspended_shareholder') {
+    } else if (persona === 'suspended_shareholder') {
       setSession({ persona, userType: 'shareholder', shareholderId: 'sh_suspended_1' });
       setRoute('portal_overview');
       toast.success('تم التبديل إلى: يوسف النعيمي (غير مفعّل)');
-      return;
-    }
-    if (persona === 'admin_gm') {
+    } else if (persona === 'admin_gm') {
       setSession({ persona, userType: 'admin', staffId: 'staff_gm' });
       setRoute('admin_overview');
-      toast.success('تم التبديل إلى: المدير العام (كامل الصلاحيات)');
-      return;
-    }
-    if (persona === 'admin_finance') {
+      toast.success('تم التبديل إلى: المدير العام');
+    } else if (persona === 'admin_finance') {
       setSession({ persona, userType: 'admin', staffId: 'staff_finance' });
       setRoute('admin_treasury');
-      toast.success('تم التبديل إلى: المدير المالي (صلاحيات مالية)');
-      return;
-    }
-    if (persona === 'admin_relations') {
+      toast.success('تم التبديل إلى: المدير المالي');
+    } else {
       setSession({ persona, userType: 'admin', staffId: 'staff_relations' });
       setRoute('admin_shareholders');
       toast.success('تم التبديل إلى: مسؤول علاقات المساهمين');
@@ -310,8 +287,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const resetDemoData = () => {
-    const fresh = resetDatabase();
-    setDb(fresh);
+    setDb(resetDatabase());
     toast.success('تمت استعادة البيانات التجريبية الافتراضية');
   };
 
@@ -332,7 +308,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     const sh = db.shareholders.find((s) => s.email.toLowerCase() === clean);
     if (!sh) {
-      return { ok: false, message: 'لم يُعثر على حساب بهذا البريد. يمكنك استخدام مبدّل الحسابات السريع أو إنشاء حساب جديد.' };
+      return { ok: false, message: 'لم يُعثر على حساب بهذا البريد. جرّب مبدّل الحسابات أو أنشئ حساباً جديداً.' };
     }
     const persona: DemoPersonaId =
       sh.status === 'active'
@@ -349,8 +325,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!fullName.trim() || !email.trim() || password.length < 6) {
       return { ok: false, message: 'يرجى إكمال جميع الحقول بكلمة مرور لا تقل عن 6 أحرف.' };
     }
-    const exists = db.shareholders.some((s) => s.email.toLowerCase() === email.trim().toLowerCase());
-    if (exists) {
+    if (db.shareholders.some((s) => s.email.toLowerCase() === email.trim().toLowerCase())) {
       return { ok: false, message: 'هذا البريد الإلكتروني مسجل مسبقاً.' };
     }
     const newSh: Shareholder = {
@@ -360,7 +335,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       status: 'pending_review',
       joinedAt: new Date().toISOString(),
       lastActivityAt: new Date().toISOString(),
-      wallet: { depositBalance: 0, profitBalance: 0, pendingBalance: 0 },
+      wallet: { balance: 0, heldBalance: 0 },
       kyc: {
         city: '',
         address: '',
@@ -374,10 +349,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDb((prev) => ({
       ...prev,
       shareholders: [newSh, ...prev.shareholders],
-      auditLogs: [
-        buildAudit('إنشاء حساب مساهم', 'مساهم', newSh.fullName, undefined, 'قيد المراجعة'),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('إنشاء حساب مساهم', 'مساهم', newSh.fullName, undefined, 'قيد المراجعة'), ...prev.auditLogs],
     }));
     setSession({ persona: 'pending_shareholder', userType: 'shareholder', shareholderId: newSh.id });
     setRoute('portal_kyc');
@@ -410,14 +382,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           : s
       ),
-      auditLogs: [
-        buildAudit(
-          currentShareholder.status === 'suspended' ? 'إعادة رفع مستندات التوثيق' : 'تحديث ملف التوثيق والعقد',
-          'مساهم',
-          currentShareholder.fullName
-        ),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('تحديث التوثيق والعقد', 'مساهم', currentShareholder.fullName), ...prev.auditLogs],
     }));
     toast.success('تم حفظ وإرسال ملف التوثيق والعقد العام للمراجعة');
     return { ok: true, message: 'تم الحفظ بنجاح' };
@@ -425,22 +390,15 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const submitDepositRequest = (payload: DepositPayload): ActionResult => {
     if (!currentShareholder) return { ok: false, message: 'يرجى تسجيل الدخول أولاً.' };
-    if (currentShareholder.status !== 'active') {
-      return { ok: false, message: 'الإيداع متاح للمساهمين المفعّلين فقط.' };
-    }
-    if (!Number.isFinite(payload.amount) || payload.amount <= 0) {
-      return { ok: false, message: 'أدخل مبلغاً صحيحاً أكبر من صفر.' };
-    }
-    if (!payload.proofImage) {
-      return { ok: false, message: 'رفع لقطة شاشة التحويل إلزامي.' };
-    }
+    if (currentShareholder.status !== 'active') return { ok: false, message: 'الإيداع متاح للمساهمين المفعّلين فقط.' };
+    if (!Number.isFinite(payload.amount) || payload.amount <= 0) return { ok: false, message: 'أدخل مبلغاً صحيحاً.' };
+    if (!payload.proofImage) return { ok: false, message: 'رفع لقطة شاشة التحويل إلزامي.' };
     const now = new Date().toISOString();
-    const depId = uid('dep');
     setDb((prev) => ({
       ...prev,
       depositRequests: [
         {
-          id: depId,
+          id: uid('dep'),
           shareholderId: currentShareholder.id,
           amount: Number(payload.amount),
           network: payload.network,
@@ -460,30 +418,23 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم إرسال طلب الإيداع بنجاح وهو الآن قيد مراجعة الإدارة');
+    toast.success('تم إرسال طلب الإيداع وهو الآن قيد مراجعة الإدارة');
     return { ok: true, message: 'تم إرسال الطلب' };
   };
 
+  // السحب من المحفظة الموحّدة مباشرة (يُخصم فوراً ويُحتجز داخلياً دون إظهار "رصيد معلّق" للعميل)
   const submitWithdrawalRequest = (payload: WithdrawalPayload): ActionResult => {
     if (!currentShareholder) return { ok: false, message: 'يرجى تسجيل الدخول أولاً.' };
-    if (currentShareholder.status !== 'active') {
-      return { ok: false, message: 'السحب متاح للمساهمين المفعّلين فقط.' };
-    }
+    if (currentShareholder.status !== 'active') return { ok: false, message: 'السحب متاح للمساهمين المفعّلين فقط.' };
     if (!payload.binanceId.trim() || !payload.binanceName.trim()) {
       return { ok: false, message: 'يرجى إدخال معرف بينانس والاسم المسجل.' };
     }
     const gross = Number(payload.amount);
     if (!Number.isFinite(gross) || gross < db.settings.minWithdrawal) {
-      return {
-        ok: false,
-        message: `الحد الأدنى للسحب هو ${formatUSDT(db.settings.minWithdrawal)}.`,
-      };
+      return { ok: false, message: `الحد الأدنى للسحب هو ${formatUSDT(db.settings.minWithdrawal)}.` };
     }
-    if (gross > currentShareholder.wallet.profitBalance) {
-      return {
-        ok: false,
-        message: 'السحب متاح من رصيد الأرباح فقط ولا يمكن تجاوز الرصيد المتاح في هذه الخانة.',
-      };
+    if (gross > currentShareholder.wallet.balance) {
+      return { ok: false, message: 'المبلغ المطلوب يتجاوز الرصيد المتاح في محفظتك.' };
     }
     const feePercent = db.settings.withdrawalFeePercent;
     const feeAmount = Math.round(((gross * feePercent) / 100) * 100) / 100;
@@ -499,9 +450,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ...s,
               lastActivityAt: now,
               wallet: {
-                ...s.wallet,
-                profitBalance: Math.round((s.wallet.profitBalance - gross) * 100) / 100,
-                pendingBalance: Math.round((s.wallet.pendingBalance + gross) * 100) / 100,
+                balance: Math.round((s.wallet.balance - gross) * 100) / 100,
+                heldBalance: Math.round((s.wallet.heldBalance + gross) * 100) / 100,
               },
             }
           : s
@@ -525,12 +475,11 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         {
           id: uid('tx'),
           shareholderId: currentShareholder.id,
-          type: 'withdrawal_hold',
+          type: 'withdrawal_request',
           amount: gross,
-          bucket: 'profit',
-          direction: 'hold',
-          title: `حجز طلب سحب أرباح (الصافي ${formatUSDT(netAmount)})`,
-          note: `رسوم ${feePercent}%: ${formatUSDT(feeAmount)}`,
+          direction: 'out',
+          title: `طلب سحب من المحفظة (الصافي ${formatUSDT(netAmount)})`,
+          note: `قيد المراجعة • رسوم ${feePercent}%: ${formatUSDT(feeAmount)}`,
           referenceId: wdId,
           createdAt: now,
         },
@@ -541,51 +490,42 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.auditLogs,
       ],
     }));
-    toast.success(`تم إرسال طلب السحب وتحويل ${formatUSDT(gross)} إلى الرصيد المعلّق`);
+    toast.success(`تم إرسال طلب السحب وخصم ${formatUSDT(gross)} من محفظتك للمراجعة`);
     return { ok: true, message: 'تم إرسال طلب السحب' };
   };
 
+  // الحجز مباشرة من المحفظة الموحّدة (مع حساب الشريحة والقسط الشهري/الدفعة الواحدة تلقائياً)
   const submitBookingRequest = (payload: BookingPayload): ActionResult => {
     if (!currentShareholder) return { ok: false, message: 'يرجى تسجيل الدخول أولاً.' };
-    if (currentShareholder.status !== 'active') {
-      return { ok: false, message: 'حجز الباقات والفرص متاح للمساهمين المفعّلين فقط.' };
-    }
+    if (currentShareholder.status !== 'active') return { ok: false, message: 'الحجز متاح للمساهمين المفعّلين فقط.' };
     const opp = db.opportunities.find((o) => o.id === payload.opportunityId);
-    if (!opp) return { ok: false, message: 'الباقة أو الفرصة غير موجودة.' };
+    if (!opp) return { ok: false, message: 'المشروع أو الباقة غير موجودة.' };
     if (opp.hasCap && opp.maxSubscribers && opp.currentSubscribers >= opp.maxSubscribers) {
       return { ok: false, message: 'اكتمل العدد الأقصى للمشتركين في هذه الفرصة.' };
     }
 
     const total = Number(payload.amount);
-    const fromDeposit = Math.max(0, Number(payload.fromDeposit) || 0);
-    const fromProfit = Math.max(0, Number(payload.fromProfit) || 0);
+    if (!Number.isFinite(total) || total <= 0) return { ok: false, message: 'أدخل مبلغاً صحيحاً.' };
+    if (opp.minAmount && total < opp.minAmount) {
+      return { ok: false, message: `الحد الأدنى للمساهمة هو ${formatUSDT(opp.minAmount)}.` };
+    }
+    if (opp.maxAmount && total > opp.maxAmount) {
+      return { ok: false, message: `الحد الأقصى للمساهمة هو ${formatUSDT(opp.maxAmount)}.` };
+    }
+    if (total > currentShareholder.wallet.balance) {
+      return { ok: false, message: 'الرصيد المتاح في محفظتك لا يكفي لهذا المبلغ.' };
+    }
 
-    if (opp.amountMode === 'fixed' && opp.fixedAmount && total !== opp.fixedAmount) {
-      return { ok: false, message: `مبلغ هذه الباقة ثابت ويساوي ${formatUSDT(opp.fixedAmount)}.` };
-    }
-    if (opp.amountMode === 'range') {
-      if (opp.minAmount && total < opp.minAmount) {
-        return { ok: false, message: `الحد الأدنى للمساهمة هو ${formatUSDT(opp.minAmount)}.` };
-      }
-      if (opp.maxAmount && total > opp.maxAmount) {
-        return { ok: false, message: `الحد الأقصى للمساهمة هو ${formatUSDT(opp.maxAmount)}.` };
-      }
-    }
-    if (Math.abs(fromDeposit + fromProfit - total) > 0.01) {
-      return { ok: false, message: 'يجب أن يساوي مجموع المبلغ من الإيداعات والأرباح إجمالي مبلغ الحجز.' };
-    }
-    if (fromDeposit > currentShareholder.wallet.depositBalance) {
-      return { ok: false, message: 'المبلغ المحدد من رصيد الإيداعات يتجاوز الرصيد المتاح.' };
-    }
-    if (fromProfit > currentShareholder.wallet.profitBalance) {
-      return { ok: false, message: 'المبلغ المحدد من رصيد الأرباح يتجاوز الرصيد المتاح.' };
-    }
+    const tier = resolveTierForAmount(opp, total);
+    const expectedProfitOnly = Math.round(((total * tier.returnPercent) / 100) * 100) / 100;
+    const totalReturnAmount = Math.round((total + expectedProfitOnly) * 100) / 100;
+    const totalInstallments = opp.payoutMode === 'monthly_installments' ? tier.durationMonths : 1;
+    const installmentAmount = Math.round((totalReturnAmount / totalInstallments) * 100) / 100;
 
     const now = new Date().toISOString();
     const subId = uid('sub');
-    const expectedProfitAmount = Math.round(((total * opp.expectedReturnPercent) / 100) * 100) / 100;
     const endDateObj = new Date();
-    endDateObj.setMonth(endDateObj.getMonth() + opp.durationMonths);
+    endDateObj.setMonth(endDateObj.getMonth() + tier.durationMonths);
 
     setDb((prev) => ({
       ...prev,
@@ -595,9 +535,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ...s,
               lastActivityAt: now,
               wallet: {
-                depositBalance: Math.round((s.wallet.depositBalance - fromDeposit) * 100) / 100,
-                profitBalance: Math.round((s.wallet.profitBalance - fromProfit) * 100) / 100,
-                pendingBalance: Math.round((s.wallet.pendingBalance + total) * 100) / 100,
+                balance: Math.round((s.wallet.balance - total) * 100) / 100,
+                heldBalance: Math.round((s.wallet.heldBalance + total) * 100) / 100,
               },
             }
           : s
@@ -608,22 +547,24 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: currentShareholder.id,
           opportunityId: opp.id,
           amount: total,
-          fromDeposit,
-          fromProfit,
-          paymentSource: payload.source,
           status: 'pending_review',
           termsSnapshot: {
             opportunityTitle: opp.title,
             category: opp.category,
+            payoutMode: opp.payoutMode,
             amount: total,
-            expectedReturnPercent: opp.expectedReturnPercent,
-            durationMonths: opp.durationMonths,
+            expectedReturnPercent: tier.returnPercent,
+            durationMonths: tier.durationMonths,
+            totalReturnAmount,
+            expectedProfitOnly,
+            installmentAmount,
+            totalInstallments,
             payoutCycleLabel: opp.payoutCycleLabel,
             nextPayoutDate: opp.nextPayoutDate,
             maturityDate: opp.maturityDate ?? endDateObj.toISOString().slice(0, 10),
           },
-          actualProfitAdded: 0,
-          expectedProfitAmount,
+          actualPaidOut: 0,
+          paidInstallments: 0,
           startDate: now,
           createdAt: now,
         },
@@ -633,12 +574,11 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         {
           id: uid('tx'),
           shareholderId: currentShareholder.id,
-          type: 'booking_hold',
+          type: 'booking_deduct',
           amount: total,
-          bucket: payload.source,
-          direction: 'hold',
-          title: `حجز مبلغ لطلب: ${opp.title}`,
-          note: `من الإيداعات: ${formatUSDT(fromDeposit)} | من الأرباح: ${formatUSDT(fromProfit)}`,
+          direction: 'out',
+          title: `طلب حجز: ${opp.title}`,
+          note: `عائد ${tier.returnPercent}% • ${tier.durationMonths} أشهر • قيد المراجعة`,
           referenceId: subId,
           createdAt: now,
         },
@@ -649,7 +589,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم تقديم طلب الحجز ونُقل المبلغ إلى الرصيد المعلّق بانتظار موافقة الإدارة');
+    toast.success('تم خصم المبلغ وإرسال طلب الحجز لمراجعة الإدارة');
     return { ok: true, message: 'تم تقديم الطلب' };
   };
 
@@ -673,9 +613,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const createTicket = (subject: string, category: string, body: string): ActionResult => {
     if (!currentShareholder) return { ok: false, message: 'يرجى تسجيل الدخول.' };
-    if (!subject.trim() || !body.trim()) {
-      return { ok: false, message: 'يرجى إدخال عنوان التذكرة وتفاصيل الاستفسار.' };
-    }
+    if (!subject.trim() || !body.trim()) return { ok: false, message: 'يرجى إكمال بيانات التذكرة.' };
     const now = new Date().toISOString();
     setDb((prev) => ({
       ...prev,
@@ -708,9 +646,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const replyToTicket = (ticketId: string, body: string, asAdmin = false): ActionResult => {
     if (!body.trim()) return { ok: false, message: 'أدخل نص الرد أولاً.' };
     const now = new Date().toISOString();
-    const senderName = asAdmin
-      ? currentStaff?.name ?? 'فريق الدعم'
-      : currentShareholder?.fullName ?? 'المساهم';
+    const senderName = asAdmin ? currentStaff?.name ?? 'فريق الدعم' : currentShareholder?.fullName ?? 'المساهم';
     setDb((prev) => ({
       ...prev,
       tickets: prev.tickets.map((t) =>
@@ -721,13 +657,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               updatedAt: now,
               replies: [
                 ...t.replies,
-                {
-                  id: uid('rep'),
-                  senderRole: asAdmin ? 'admin' : 'shareholder',
-                  senderName,
-                  body: body.trim(),
-                  createdAt: now,
-                },
+                { id: uid('rep'), senderRole: asAdmin ? 'admin' : 'shareholder', senderName, body: body.trim(), createdAt: now },
               ],
             }
           : t
@@ -740,9 +670,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateTicketStatus = (ticketId: string, status: TicketStatus) => {
     setDb((prev) => ({
       ...prev,
-      tickets: prev.tickets.map((t) =>
-        t.id === ticketId ? { ...t, status, updatedAt: new Date().toISOString() } : t
-      ),
+      tickets: prev.tickets.map((t) => (t.id === ticketId ? { ...t, status, updatedAt: new Date().toISOString() } : t)),
     }));
     toast.success('تم تحديث حالة التذكرة');
   };
@@ -756,23 +684,15 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       shareholders: prev.shareholders.map((s) =>
         s.id === shareholderId ? { ...s, status: 'active', suspensionReason: undefined } : s
       ),
-      messages: [
-        buildTemplateMessage(prev, 'account_activated', shareholderId, {
-          اسم_المساهم: sh.fullName,
-        }),
-        ...prev.messages,
-      ],
-      auditLogs: [
-        buildAudit('تفعيل حساب مساهم', 'مساهم', sh.fullName, sh.status, 'active'),
-        ...prev.auditLogs,
-      ],
+      messages: [buildTemplateMessage(prev, 'account_activated', shareholderId, { اسم_المساهم: sh.fullName }), ...prev.messages],
+      auditLogs: [buildAudit('تفعيل حساب مساهم', 'مساهم', sh.fullName, sh.status, 'active'), ...prev.auditLogs],
     }));
-    toast.success(`تم تفعيل حساب ${sh.fullName} وإرسال إشعار للوارد`);
+    toast.success(`تم تفعيل حساب ${sh.fullName}`);
     return { ok: true, message: 'تم التفعيل' };
   };
 
   const suspendShareholder = (shareholderId: string, reason: string): ActionResult => {
-    if (!reason.trim()) return { ok: false, message: 'يرجى كتابة سبب سحب التفعيل ليظهر للمساهم.' };
+    if (!reason.trim()) return { ok: false, message: 'يرجى كتابة سبب سحب التفعيل.' };
     const sh = db.shareholders.find((s) => s.id === shareholderId);
     if (!sh) return { ok: false, message: 'المساهم غير موجود.' };
     setDb((prev) => ({
@@ -781,16 +701,10 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         s.id === shareholderId ? { ...s, status: 'suspended', suspensionReason: reason.trim() } : s
       ),
       messages: [
-        buildTemplateMessage(prev, 'account_suspended', shareholderId, {
-          اسم_المساهم: sh.fullName,
-          السبب: reason.trim(),
-        }),
+        buildTemplateMessage(prev, 'account_suspended', shareholderId, { اسم_المساهم: sh.fullName, السبب: reason.trim() }),
         ...prev.messages,
       ],
-      auditLogs: [
-        buildAudit('سحب تفعيل حساب', 'مساهم', sh.fullName, sh.status, `suspended (${reason.trim()})`),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('سحب تفعيل حساب', 'مساهم', sh.fullName, sh.status, reason.trim()), ...prev.auditLogs],
     }));
     toast.success(`تم سحب تفعيل حساب ${sh.fullName}`);
     return { ok: true, message: 'تم سحب التفعيل' };
@@ -798,7 +712,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const approveDeposit = (depositId: string): ActionResult => {
     const dep = db.depositRequests.find((d) => d.id === depositId && d.status === 'pending');
-    if (!dep) return { ok: false, message: 'الطلب غير موجود أو تمت مراجعته.' };
+    if (!dep) return { ok: false, message: 'الطلب غير موجود.' };
     const sh = db.shareholders.find((s) => s.id === dep.shareholderId);
     if (!sh) return { ok: false, message: 'المساهم غير موجود.' };
     const now = new Date().toISOString();
@@ -806,19 +720,11 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDb((prev) => ({
       ...prev,
       depositRequests: prev.depositRequests.map((d) =>
-        d.id === depositId
-          ? { ...d, status: 'approved', reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' }
-          : d
+        d.id === depositId ? { ...d, status: 'approved', reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' } : d
       ),
       shareholders: prev.shareholders.map((s) =>
         s.id === dep.shareholderId
-          ? {
-              ...s,
-              wallet: {
-                ...s.wallet,
-                depositBalance: Math.round((s.wallet.depositBalance + dep.amount) * 100) / 100,
-              },
-            }
+          ? { ...s, wallet: { ...s.wallet, balance: Math.round((s.wallet.balance + dep.amount) * 100) / 100 } }
           : s
       ),
       transactions: [
@@ -827,9 +733,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: dep.shareholderId,
           type: 'deposit_credit',
           amount: dep.amount,
-          bucket: 'deposit',
           direction: 'in',
-          title: `اعتماد إيداع عبر بينانس (${dep.network})`,
+          title: `إيداع معتمد إلى المحفظة (${dep.network})`,
           referenceId: dep.id,
           createdAt: now,
         },
@@ -846,17 +751,11 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.messages,
       ],
       auditLogs: [
-        buildAudit(
-          'اعتماد إيداع',
-          'طلب إيداع',
-          `${sh.fullName} (${dep.id})`,
-          `معلّق: ${formatUSDT(dep.amount)}`,
-          `مضاف لرصيد الإيداعات`
-        ),
+        buildAudit('اعتماد إيداع', 'طلب إيداع', `${sh.fullName} (${dep.id})`, `قيد المراجعة`, `أُضيف للمحفظة: ${formatUSDT(dep.amount)}`),
         ...prev.auditLogs,
       ],
     }));
-    toast.success(`تم اعتماد إيداع ${formatUSDT(dep.amount)} وإضافته إلى رصيد الإيداعات`);
+    toast.success(`تم اعتماد إيداع ${formatUSDT(dep.amount)} وإضافته للمحفظة`);
     return { ok: true, message: 'تم الاعتماد' };
   };
 
@@ -872,13 +771,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...prev,
       depositRequests: prev.depositRequests.map((d) =>
         d.id === depositId
-          ? {
-              ...d,
-              status: 'rejected',
-              rejectionReason: reason.trim(),
-              reviewedAt: now,
-              reviewedBy: currentStaff?.name ?? 'الإدارة',
-            }
+          ? { ...d, status: 'rejected', rejectionReason: reason.trim(), reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' }
           : d
       ),
       messages: [
@@ -889,12 +782,9 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         ...prev.messages,
       ],
-      auditLogs: [
-        buildAudit('رفض إيداع', 'طلب إيداع', `${sh.fullName} (${dep.id})`, 'معلّق', `مرفوض: ${reason.trim()}`),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('رفض إيداع', 'طلب إيداع', `${sh.fullName} (${dep.id})`, 'معلّق', reason.trim()), ...prev.auditLogs],
     }));
-    toast.success('تم رفض طلب الإيداع وإرسال إشعار للمساهم');
+    toast.success('تم رفض طلب الإيداع');
     return { ok: true, message: 'تم الرفض' };
   };
 
@@ -903,7 +793,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     opts?: { receiptImage?: string; transferTxId?: string }
   ): ActionResult => {
     const wd = db.withdrawalRequests.find((w) => w.id === withdrawalId && w.status === 'pending');
-    if (!wd) return { ok: false, message: 'الطلب غير موجود أو تمت مراجعته.' };
+    if (!wd) return { ok: false, message: 'الطلب غير موجود.' };
     const sh = db.shareholders.find((s) => s.id === wd.shareholderId);
     if (!sh) return { ok: false, message: 'المساهم غير موجود.' };
     const now = new Date().toISOString();
@@ -924,13 +814,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ),
       shareholders: prev.shareholders.map((s) =>
         s.id === wd.shareholderId
-          ? {
-              ...s,
-              wallet: {
-                ...s.wallet,
-                pendingBalance: Math.max(0, Math.round((s.wallet.pendingBalance - wd.grossAmount) * 100) / 100),
-              },
-            }
+          ? { ...s, wallet: { ...s.wallet, heldBalance: Math.max(0, Math.round((s.wallet.heldBalance - wd.grossAmount) * 100) / 100) } }
           : s
       ),
       transactions: [
@@ -939,9 +823,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: wd.shareholderId,
           type: 'withdrawal_paid',
           amount: wd.grossAmount,
-          bucket: 'profit',
           direction: 'out',
-          title: `صرف سحب أرباح (الصافي ${formatUSDT(wd.netAmount)})`,
+          title: `تنفيذ سحب من المحفظة (الصافي ${formatUSDT(wd.netAmount)})`,
           note: opts?.transferTxId ? `رقم العملية: ${opts.transferTxId}` : `رسوم ${wd.feePercent}%: ${formatUSDT(wd.feeAmount)}`,
           referenceId: wd.id,
           createdAt: now,
@@ -959,26 +842,16 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             الصافي: formatUSDT(wd.netAmount, false),
             رقم_العملية: opts?.transferTxId?.trim() || 'غير مرفق',
           },
-          {
-            receiptImage: opts?.receiptImage,
-            txId: opts?.transferTxId?.trim() || undefined,
-            amount: wd.netAmount,
-          }
+          { receiptImage: opts?.receiptImage, txId: opts?.transferTxId?.trim() || undefined, amount: wd.netAmount }
         ),
         ...prev.messages,
       ],
       auditLogs: [
-        buildAudit(
-          'اعتماد سحب',
-          'طلب سحب',
-          `${sh.fullName} (${wd.id})`,
-          `معلّق: ${formatUSDT(wd.grossAmount)}`,
-          `مصروف صافي ${formatUSDT(wd.netAmount)}`
-        ),
+        buildAudit('اعتماد سحب', 'طلب سحب', `${sh.fullName} (${wd.id})`, `محتجز: ${formatUSDT(wd.grossAmount)}`, `مصروف صافي ${formatUSDT(wd.netAmount)}`),
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم اعتماد السحب وإرسال الإشعار والإثبات في البريد الوارد للمساهم');
+    toast.success('تم اعتماد السحب وإرسال الإشعار والإثبات للمساهم');
     return { ok: true, message: 'تم الاعتماد' };
   };
 
@@ -994,13 +867,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...prev,
       withdrawalRequests: prev.withdrawalRequests.map((w) =>
         w.id === withdrawalId
-          ? {
-              ...w,
-              status: 'rejected',
-              rejectionReason: reason.trim(),
-              reviewedAt: now,
-              reviewedBy: currentStaff?.name ?? 'الإدارة',
-            }
+          ? { ...w, status: 'rejected', rejectionReason: reason.trim(), reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' }
           : w
       ),
       shareholders: prev.shareholders.map((s) =>
@@ -1008,9 +875,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? {
               ...s,
               wallet: {
-                ...s.wallet,
-                pendingBalance: Math.max(0, Math.round((s.wallet.pendingBalance - wd.grossAmount) * 100) / 100),
-                profitBalance: Math.round((s.wallet.profitBalance + wd.grossAmount) * 100) / 100,
+                balance: Math.round((s.wallet.balance + wd.grossAmount) * 100) / 100,
+                heldBalance: Math.max(0, Math.round((s.wallet.heldBalance - wd.grossAmount) * 100) / 100),
               },
             }
           : s
@@ -1021,9 +887,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: wd.shareholderId,
           type: 'withdrawal_refund',
           amount: wd.grossAmount,
-          bucket: 'profit',
           direction: 'in',
-          title: 'إعادة مبلغ طلب سحب مرفوض إلى رصيد الأرباح',
+          title: 'إعادة مبلغ طلب سحب مرفوض إلى المحفظة',
           note: reason.trim(),
           referenceId: wd.id,
           createdAt: now,
@@ -1039,23 +904,17 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.messages,
       ],
       auditLogs: [
-        buildAudit(
-          'رفض سحب وإعادة الرصيد',
-          'طلب سحب',
-          `${sh.fullName} (${wd.id})`,
-          `معلّق: ${formatUSDT(wd.grossAmount)}`,
-          `أُعيد لرصيد الأرباح`
-        ),
+        buildAudit('رفض سحب وإعادة للمحفظة', 'طلب سحب', `${sh.fullName} (${wd.id})`, `محتجز: ${formatUSDT(wd.grossAmount)}`, `أُعيد للمحفظة`),
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم رفض السحب وإعادة المبلغ تلقائياً إلى رصيد الأرباح');
+    toast.success('تم رفض السحب وإعادة المبلغ تلقائياً إلى المحفظة');
     return { ok: true, message: 'تم الرفض' };
   };
 
   const approveBooking = (subscriptionId: string): ActionResult => {
     const sub = db.subscriptions.find((s) => s.id === subscriptionId && s.status === 'pending_review');
-    if (!sub) return { ok: false, message: 'طلب الحجز غير موجود أو تمت مراجعته.' };
+    if (!sub) return { ok: false, message: 'طلب الحجز غير موجود.' };
     const sh = db.shareholders.find((s) => s.id === sub.shareholderId);
     if (!sh) return { ok: false, message: 'المساهم غير موجود.' };
     const now = new Date().toISOString();
@@ -1066,30 +925,15 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...prev,
       subscriptions: prev.subscriptions.map((item) =>
         item.id === subscriptionId
-          ? {
-              ...item,
-              status: 'active',
-              startDate: now,
-              endDate: endDateObj.toISOString(),
-              reviewedAt: now,
-              reviewedBy: currentStaff?.name ?? 'الإدارة',
-            }
+          ? { ...item, status: 'active', startDate: now, endDate: endDateObj.toISOString(), reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' }
           : item
       ),
       opportunities: prev.opportunities.map((o) =>
-        o.id === sub.opportunityId
-          ? { ...o, currentSubscribers: o.currentSubscribers + 1 }
-          : o
+        o.id === sub.opportunityId ? { ...o, currentSubscribers: o.currentSubscribers + 1 } : o
       ),
       shareholders: prev.shareholders.map((s) =>
         s.id === sub.shareholderId
-          ? {
-              ...s,
-              wallet: {
-                ...s.wallet,
-                pendingBalance: Math.max(0, Math.round((s.wallet.pendingBalance - sub.amount) * 100) / 100),
-              },
-            }
+          ? { ...s, wallet: { ...s.wallet, heldBalance: Math.max(0, Math.round((s.wallet.heldBalance - sub.amount) * 100) / 100) } }
           : s
       ),
       transactions: [
@@ -1098,7 +942,6 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: sub.shareholderId,
           type: 'booking_approved',
           amount: sub.amount,
-          bucket: sub.paymentSource,
           direction: 'out',
           title: `اعتماد مساهمة: ${sub.termsSnapshot.opportunityTitle}`,
           referenceId: sub.id,
@@ -1115,17 +958,11 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.messages,
       ],
       auditLogs: [
-        buildAudit(
-          'قبول طلب حجز',
-          'مساهمة',
-          `${sh.fullName} — ${sub.termsSnapshot.opportunityTitle}`,
-          `معلّق: ${formatUSDT(sub.amount)}`,
-          'نشطة ومثبتة الشروط'
-        ),
+        buildAudit('قبول طلب حجز', 'مساهمة', `${sh.fullName} — ${sub.termsSnapshot.opportunityTitle}`, `محتجز: ${formatUSDT(sub.amount)}`, 'نشط ومثبت الشروط'),
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم قبول الحجز وتثبيت الشروط للمساهم بنجاح');
+    toast.success('تم قبول الحجز وتثبيت الشروط وجدول الدفعات');
     return { ok: true, message: 'تم القبول' };
   };
 
@@ -1141,13 +978,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...prev,
       subscriptions: prev.subscriptions.map((item) =>
         item.id === subscriptionId
-          ? {
-              ...item,
-              status: 'rejected',
-              rejectionReason: reason.trim(),
-              reviewedAt: now,
-              reviewedBy: currentStaff?.name ?? 'الإدارة',
-            }
+          ? { ...item, status: 'rejected', rejectionReason: reason.trim(), reviewedAt: now, reviewedBy: currentStaff?.name ?? 'الإدارة' }
           : item
       ),
       shareholders: prev.shareholders.map((s) =>
@@ -1155,9 +986,8 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? {
               ...s,
               wallet: {
-                depositBalance: Math.round((s.wallet.depositBalance + sub.fromDeposit) * 100) / 100,
-                profitBalance: Math.round((s.wallet.profitBalance + sub.fromProfit) * 100) / 100,
-                pendingBalance: Math.max(0, Math.round((s.wallet.pendingBalance - sub.amount) * 100) / 100),
+                balance: Math.round((s.wallet.balance + sub.amount) * 100) / 100,
+                heldBalance: Math.max(0, Math.round((s.wallet.heldBalance - sub.amount) * 100) / 100),
               },
             }
           : s
@@ -1168,10 +998,9 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           shareholderId: sub.shareholderId,
           type: 'booking_refund',
           amount: sub.amount,
-          bucket: sub.paymentSource,
           direction: 'in',
-          title: `إعادة مبلغ حجز مرفوض: ${sub.termsSnapshot.opportunityTitle}`,
-          note: `إيداعات: ${formatUSDT(sub.fromDeposit)} | أرباح: ${formatUSDT(sub.fromProfit)}`,
+          title: `إعادة مبلغ حجز مرفوض إلى المحفظة`,
+          note: `${sub.termsSnapshot.opportunityTitle} • ${reason.trim()}`,
           referenceId: sub.id,
           createdAt: now,
         },
@@ -1187,18 +1016,12 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.messages,
       ],
       auditLogs: [
-        buildAudit(
-          'رفض حجز وإعادة كل مبلغ لخانته',
-          'مساهمة',
-          `${sh.fullName} — ${sub.termsSnapshot.opportunityTitle}`,
-          `معلّق: ${formatUSDT(sub.amount)}`,
-          `إيداعات +${formatUSDT(sub.fromDeposit)} / أرباح +${formatUSDT(sub.fromProfit)}`
-        ),
+        buildAudit('رفض حجز وإعادة للمحفظة', 'مساهمة', `${sh.fullName} — ${sub.termsSnapshot.opportunityTitle}`, `محتجز: ${formatUSDT(sub.amount)}`, `أُعيد للمحفظة`),
         ...prev.auditLogs,
       ],
     }));
-    toast.success('تم رفض الحجز وإعادة كل مبلغ تلقائياً إلى نفس الخانة التي خُصم منها');
-    return { ok: true, message: 'تم الرفض وإعادة الرصيد' };
+    toast.success('تم رفض الحجز وإعادة كامل المبلغ تلقائياً إلى المحفظة');
+    return { ok: true, message: 'تم الرفض' };
   };
 
   const saveOpportunity = (opp: Partial<Opportunity> & { title: string }): ActionResult => {
@@ -1209,27 +1032,27 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         opportunities: prev.opportunities.map((item) =>
           item.id === opp.id ? ({ ...item, ...opp } as Opportunity) : item
         ),
-        auditLogs: [
-          buildAudit('تعديل باقة/فرصة', 'باقة', opp.title),
-          ...prev.auditLogs,
-        ],
+        auditLogs: [buildAudit('تعديل مشروع/باقة', 'باقة', opp.title), ...prev.auditLogs],
       }));
       toast.success('تم تحديث الباقة / الفرصة بنجاح');
     } else {
       const created: Opportunity = {
         id: uid('opp'),
         title: opp.title.trim(),
-        category: opp.category ?? 'basic',
+        category: opp.category ?? 'exceptional',
         shortTeaser: opp.shortTeaser ?? '',
         fullDescription: opp.fullDescription ?? '',
-        sector: opp.sector ?? 'التقنية الرقمية',
+        sector: opp.sector ?? 'اليمن — توريد وتركيب',
+        country: opp.country ?? 'اليمن',
+        payoutMode: opp.payoutMode ?? 'lump_sum',
         amountMode: opp.amountMode ?? 'range',
         fixedAmount: opp.fixedAmount,
-        minAmount: opp.minAmount ?? 1000,
+        minAmount: opp.minAmount ?? 250,
         maxAmount: opp.maxAmount ?? 10000,
-        expectedReturnPercent: opp.expectedReturnPercent ?? 12,
-        durationMonths: opp.durationMonths ?? 6,
-        payoutCycleLabel: opp.payoutCycleLabel ?? 'ربع سنوي',
+        expectedReturnPercent: opp.expectedReturnPercent ?? 30,
+        durationMonths: opp.durationMonths ?? 3,
+        payoutCycleLabel:
+          opp.payoutMode === 'monthly_installments' ? 'شهري (أصل + عائد)' : 'دفعة واحدة عند التوريد',
         nextPayoutDate: opp.nextPayoutDate ?? new Date().toISOString().slice(0, 10),
         maturityDate: opp.maturityDate,
         hasCap: Boolean(opp.hasCap),
@@ -1242,10 +1065,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDb((prev) => ({
         ...prev,
         opportunities: [created, ...prev.opportunities],
-        auditLogs: [
-          buildAudit('إنشاء باقة/فرصة جديدة', 'باقة', created.title),
-          ...prev.auditLogs,
-        ],
+        auditLogs: [buildAudit('إضافة فرصة توريد جديدة', 'باقة', created.title), ...prev.auditLogs],
       }));
       toast.success('تمت إضافة الباقة / الفرصة الجديدة');
     }
@@ -1257,10 +1077,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDb((prev) => ({
       ...prev,
       opportunities: prev.opportunities.filter((o) => o.id !== opportunityId),
-      auditLogs: [
-        buildAudit('حذف باقة/فرصة', 'باقة', opp?.title ?? opportunityId),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('حذف باقة/فرصة', 'باقة', opp?.title ?? opportunityId), ...prev.auditLogs],
     }));
     toast.success('تم حذف الباقة / الفرصة');
     return { ok: true, message: 'تم الحذف' };
@@ -1272,9 +1089,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     note?: string
   ): ActionResult => {
     const valid = entries.filter((e) => e.included && e.amount > 0);
-    if (valid.length === 0) {
-      return { ok: false, message: 'لم يتم تحديد أي مشترك بمبلغ أكبر من صفر.' };
-    }
+    if (valid.length === 0) return { ok: false, message: 'لم يتم تحديد أي مشترك بمبلغ أكبر من صفر.' };
     const opp = db.opportunities.find((o) => o.id === opportunityId);
     const now = new Date().toISOString();
     const totalDistributed = valid.reduce((acc, e) => acc + e.amount, 0);
@@ -1292,30 +1107,39 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         shareholders = shareholders.map((s) =>
           s.id === sh.id
+            ? { ...s, wallet: { ...s.wallet, balance: Math.round((s.wallet.balance + entry.amount) * 100) / 100 } }
+            : s
+        );
+
+        const nextPaidCount = sub.paidInstallments + 1;
+        const nextTotalPaid = Math.round((sub.actualPaidOut + entry.amount) * 100) / 100;
+        const isCompleted =
+          nextPaidCount >= sub.termsSnapshot.totalInstallments ||
+          nextTotalPaid >= sub.termsSnapshot.totalReturnAmount - 0.5;
+
+        subscriptions = subscriptions.map((s) =>
+          s.id === sub.id
             ? {
                 ...s,
-                wallet: {
-                  ...s.wallet,
-                  profitBalance: Math.round((s.wallet.profitBalance + entry.amount) * 100) / 100,
-                },
+                actualPaidOut: nextTotalPaid,
+                paidInstallments: nextPaidCount,
+                status: isCompleted ? 'completed' : s.status,
               }
             : s
         );
 
-        subscriptions = subscriptions.map((s) =>
-          s.id === sub.id
-            ? { ...s, actualProfitAdded: Math.round((s.actualProfitAdded + entry.amount) * 100) / 100 }
-            : s
-        );
+        const txTitle =
+          sub.termsSnapshot.payoutMode === 'monthly_installments'
+            ? `قسط شهري (${nextPaidCount}/${sub.termsSnapshot.totalInstallments}): ${sub.termsSnapshot.opportunityTitle}`
+            : `صرف كامل (رأس المال + الفائدة): ${sub.termsSnapshot.opportunityTitle}`;
 
         newTransactions.unshift({
           id: uid('tx'),
           shareholderId: sh.id,
-          type: 'profit_credit',
+          type: 'payout_credit',
           amount: entry.amount,
-          bucket: 'profit',
           direction: 'in',
-          title: `توزيع أرباح: ${sub.termsSnapshot.opportunityTitle}`,
+          title: txTitle,
           note: note?.trim() || undefined,
           referenceId: sub.id,
           createdAt: now,
@@ -1344,7 +1168,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         messages: newMessages,
         auditLogs: [
           buildAudit(
-            'توزيع أرباح جماعي',
+            'صرف دفعة / أرباح',
             'باقة',
             `${opp?.title ?? opportunityId} (${valid.length} مساهم)`,
             undefined,
@@ -1355,18 +1179,14 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
     });
 
-    toast.success(`تم توزيع ${formatUSDT(totalDistributed)} على ${valid.length} مساهم وإشعارهم في البريد الوارد`);
-    return { ok: true, message: 'تم التوزيع الجماعي' };
+    toast.success(`تم صرف ${formatUSDT(totalDistributed)} إلى محافظ ${valid.length} مساهم وإشعارهم`);
+    return { ok: true, message: 'تم الصرف بنجاح' };
   };
 
-  const distributeSingleProfit = (
-    subscriptionId: string,
-    amount: number,
-    note?: string
-  ): ActionResult => {
+  const distributeSingleProfit = (subscriptionId: string, amount: number, note?: string): ActionResult => {
     const sub = db.subscriptions.find((s) => s.id === subscriptionId);
     if (!sub) return { ok: false, message: 'المساهمة غير موجودة.' };
-    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: 'أدخل مبلغ ربح صحيح.' };
+    if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: 'أدخل مبلغاً صحيحاً.' };
     return distributeBulkProfits(
       sub.opportunityId,
       [{ subscriptionId: sub.id, shareholderId: sub.shareholderId, amount, included: true }],
@@ -1375,33 +1195,22 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const sendAdminMessage: NexoraContextValue['sendAdminMessage'] = (payload) => {
-    if (!payload.title.trim() || !payload.body.trim()) {
-      return { ok: false, message: 'يرجى إدخال عنوان الرسالة ومحتواها.' };
-    }
+    if (!payload.title.trim() || !payload.body.trim()) return { ok: false, message: 'أدخل العنوان والمحتوى.' };
     let targets: string[] = [];
-    if (payload.target === 'all') {
-      targets = db.shareholders.map((s) => s.id);
-    } else if (payload.target === 'active_investors') {
-      const ids = new Set(db.subscriptions.filter((s) => s.status === 'active').map((s) => s.shareholderId));
-      targets = Array.from(ids);
+    if (payload.target === 'all') targets = db.shareholders.map((s) => s.id);
+    else if (payload.target === 'active_investors') {
+      targets = Array.from(new Set(db.subscriptions.filter((s) => s.status === 'active').map((s) => s.shareholderId)));
     } else if (payload.target === 'idle') {
-      const activeIds = new Set(db.subscriptions.filter((s) => s.status === 'active').map((s) => s.shareholderId));
-      targets = db.shareholders.filter((s) => !activeIds.has(s.id)).map((s) => s.id);
+      const ids = new Set(db.subscriptions.filter((s) => s.status === 'active').map((s) => s.shareholderId));
+      targets = db.shareholders.filter((s) => !ids.has(s.id)).map((s) => s.id);
     } else if (payload.target === 'opportunity' && payload.opportunityId) {
-      const ids = new Set(
-        db.subscriptions
-          .filter((s) => s.opportunityId === payload.opportunityId && s.status === 'active')
-          .map((s) => s.shareholderId)
+      targets = Array.from(
+        new Set(db.subscriptions.filter((s) => s.opportunityId === payload.opportunityId && s.status === 'active').map((s) => s.shareholderId))
       );
-      targets = Array.from(ids);
     } else if (payload.target === 'single' && payload.shareholderId) {
       targets = [payload.shareholderId];
     }
-
-    if (targets.length === 0) {
-      return { ok: false, message: 'لا يوجد مساهمون ضمن الفئة المستهدفة.' };
-    }
-
+    if (targets.length === 0) return { ok: false, message: 'لا يوجد مساهمون ضمن الفئة المستهدفة.' };
     const now = new Date().toISOString();
     const senderName = currentStaff ? `${currentStaff.name} — نيكسورا` : 'إدارة نيكسورا';
     const created = targets.map((shId) => ({
@@ -1414,20 +1223,15 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createdAt: now,
       senderName,
     }));
-
     setDb((prev) => ({
       ...prev,
       messages: [...created, ...prev.messages],
-      auditLogs: [
-        buildAudit('إرسال رسالة للمساهمين', 'رسالة', `${payload.title} (${targets.length} مستلم)`),
-        ...prev.auditLogs,
-      ],
+      auditLogs: [buildAudit('إرسال رسالة', 'رسالة', `${payload.title} (${targets.length} مستلم)`), ...prev.auditLogs],
     }));
-    toast.success(`تم إرسال الرسالة إلى ${targets.length} مساهم بنجاح`);
+    toast.success(`تم إرسال الرسالة إلى ${targets.length} مساهم`);
     return { ok: true, message: 'تم الإرسال' };
   };
 
-  // ==================== RBAC والإعدادات ====================
   const saveRole = (role: RoleDefinition): ActionResult => {
     if (!role.name.trim()) return { ok: false, message: 'أدخل اسم الدور.' };
     setDb((prev) => {
@@ -1435,19 +1239,16 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return {
         ...prev,
         roles: exists ? prev.roles.map((r) => (r.id === role.id ? role : r)) : [...prev.roles, role],
-        auditLogs: [
-          buildAudit(exists ? 'تعديل صلاحيات دور' : 'إنشاء دور جديد', 'RBAC', role.name),
-          ...prev.auditLogs,
-        ],
+        auditLogs: [buildAudit(exists ? 'تعديل صلاحيات دور' : 'إنشاء دور جديد', 'RBAC', role.name), ...prev.auditLogs],
       };
     });
-    toast.success('تم حفظ الدور والصلاحيات بنجاح');
+    toast.success('تم حفظ الدور والصلاحيات');
     return { ok: true, message: 'تم الحفظ' };
   };
 
   const deleteRole = (roleId: string): ActionResult => {
     const role = db.roles.find((r) => r.id === roleId);
-    if (role?.isSystem) return { ok: false, message: 'لا يمكن حذف الدور الأساسي للنظام.' };
+    if (role?.isSystem) return { ok: false, message: 'لا يمكن حذف الدور الأساسي.' };
     setDb((prev) => ({
       ...prev,
       roles: prev.roles.filter((r) => r.id !== roleId),
@@ -1458,18 +1259,13 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const saveStaff = (staff: StaffMember): ActionResult => {
-    if (!staff.name.trim() || !staff.email.trim()) {
-      return { ok: false, message: 'أدخل اسم الموظف وبريده الإلكتروني.' };
-    }
+    if (!staff.name.trim() || !staff.email.trim()) return { ok: false, message: 'أدخل الاسم والبريد.' };
     setDb((prev) => {
       const exists = prev.staff.some((s) => s.id === staff.id);
       return {
         ...prev,
         staff: exists ? prev.staff.map((s) => (s.id === staff.id ? staff : s)) : [...prev.staff, staff],
-        auditLogs: [
-          buildAudit(exists ? 'تعديل بيانات موظف' : 'إضافة موظف جديد', 'فريق الإدارة', staff.name),
-          ...prev.auditLogs,
-        ],
+        auditLogs: [buildAudit(exists ? 'تعديل موظف' : 'إضافة موظف', 'فريق الإدارة', staff.name), ...prev.auditLogs],
       };
     });
     toast.success('تم حفظ بيانات الموظف');
@@ -1488,7 +1284,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDb((prev) => ({
       ...prev,
       settings: { ...prev.settings, paymentMethods: methods },
-      auditLogs: [buildAudit('تحديث وسائل الدفع وبينانس', 'إعدادات', 'وسائل الإيداع'), ...prev.auditLogs],
+      auditLogs: [buildAudit('تحديث وسائل الدفع', 'إعدادات', 'وسائل الإيداع'), ...prev.auditLogs],
     }));
     toast.success('تم حفظ إعدادات وسائل الدفع');
   };
@@ -1496,25 +1292,17 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateWithdrawalRules = (minWithdrawal: number, feePercent: number, processingLabel: string) => {
     setDb((prev) => ({
       ...prev,
-      settings: {
-        ...prev.settings,
-        minWithdrawal,
-        withdrawalFeePercent: feePercent,
-        withdrawalProcessingLabel: processingLabel,
-      },
-      auditLogs: [
-        buildAudit('تحديث قواعد السحب', 'إعدادات', `حد أدنى ${minWithdrawal} — رسوم ${feePercent}%`),
-        ...prev.auditLogs,
-      ],
+      settings: { ...prev.settings, minWithdrawal, withdrawalFeePercent: feePercent, withdrawalProcessingLabel: processingLabel },
+      auditLogs: [buildAudit('تحديث قواعد السحب', 'إعدادات', `حد أدنى ${minWithdrawal} — رسوم ${feePercent}%`), ...prev.auditLogs],
     }));
-    toast.success('تم حفظ قواعد السحب بنجاح');
+    toast.success('تم حفظ قواعد السحب');
   };
 
   const updateLandingConfig = (landing: LandingContentConfig) => {
     setDb((prev) => ({
       ...prev,
       settings: { ...prev.settings, landing },
-      auditLogs: [buildAudit('تحديث محتوى الصفحة الرئيسية', 'إعدادات', 'الواجهة العامة'), ...prev.auditLogs],
+      auditLogs: [buildAudit('تحديث محتوى الرئيسية', 'إعدادات', 'الواجهة العامة'), ...prev.auditLogs],
     }));
     toast.success('تم حفظ تعديلات الصفحة الرئيسية');
   };
@@ -1526,7 +1314,7 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...prev.settings,
         templates: prev.settings.templates.map((t) => (t.key === template.key ? template : t)),
       },
-      auditLogs: [buildAudit('تعديل قالب رسالة تلقائية', 'قوالب', template.label), ...prev.auditLogs],
+      auditLogs: [buildAudit('تعديل قالب رسالة', 'قوالب', template.label), ...prev.auditLogs],
     }));
     toast.success(`تم حفظ قالب "${template.label}"`);
   };
@@ -1540,56 +1328,60 @@ export const NexoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toast.success('تم حفظ نص العقد العام');
   };
 
-  const value: NexoraContextValue = {
-    db,
-    session,
-    route,
-    selectedOpportunityId,
-    setRoute,
-    switchPersona,
-    currentShareholder,
-    currentStaff,
-    currentRole,
-    unreadInboxCount,
-    hasPermission,
-    resetDemoData,
-    loginShareholder,
-    registerShareholder,
-    logoutToGuest,
-    submitKycAndContract,
-    submitDepositRequest,
-    submitWithdrawalRequest,
-    submitBookingRequest,
-    markMessageRead,
-    markAllMessagesRead,
-    createTicket,
-    replyToTicket,
-    updateTicketStatus,
-    activateShareholder,
-    suspendShareholder,
-    approveDeposit,
-    rejectDeposit,
-    approveWithdrawal,
-    rejectWithdrawal,
-    approveBooking,
-    rejectBooking,
-    saveOpportunity,
-    deleteOpportunity,
-    distributeBulkProfits,
-    distributeSingleProfit,
-    sendAdminMessage,
-    saveRole,
-    deleteRole,
-    saveStaff,
-    toggleStaffActive,
-    updatePaymentMethods,
-    updateWithdrawalRules,
-    updateLandingConfig,
-    updateTemplate,
-    updateContractText,
-  };
-
-  return <NexoraContext.Provider value={value}>{children}</NexoraContext.Provider>;
+  return (
+    <NexoraContext.Provider
+      value={{
+        db,
+        session,
+        route,
+        selectedOpportunityId,
+        setRoute,
+        switchPersona,
+        currentShareholder,
+        currentStaff,
+        currentRole,
+        unreadInboxCount,
+        hasPermission,
+        resetDemoData,
+        loginShareholder,
+        registerShareholder,
+        logoutToGuest,
+        submitKycAndContract,
+        submitDepositRequest,
+        submitWithdrawalRequest,
+        submitBookingRequest,
+        markMessageRead,
+        markAllMessagesRead,
+        createTicket,
+        replyToTicket,
+        updateTicketStatus,
+        activateShareholder,
+        suspendShareholder,
+        approveDeposit,
+        rejectDeposit,
+        approveWithdrawal,
+        rejectWithdrawal,
+        approveBooking,
+        rejectBooking,
+        saveOpportunity,
+        deleteOpportunity,
+        distributeBulkProfits,
+        distributeSingleProfit,
+        sendAdminMessage,
+        saveRole,
+        deleteRole,
+        saveStaff,
+        toggleStaffActive,
+        updatePaymentMethods,
+        updateWithdrawalRules,
+        updateLandingConfig,
+        updateTemplate,
+        updateContractText,
+      }}
+    >
+      {children}
+    </NexoraContext.Provider>
+  );
 };
 
 export function useNexora(): NexoraContextValue {

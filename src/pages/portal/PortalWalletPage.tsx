@@ -9,7 +9,6 @@ import {
   Copy,
   HelpCircle,
   Lock,
-  Upload,
   Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,7 +16,6 @@ import { useNexora } from '../../context/NexoraContext';
 import { cn, fileToDataUrl, formatDateTimeAr, formatUSDT } from '../../utils/format';
 import {
   AnimatedNumber,
-  Badge,
   Button,
   EmptyState,
   FieldLabel,
@@ -31,23 +29,18 @@ export const PortalWalletPage: React.FC = () => {
   const [tab, setTab] = useState<'deposit' | 'withdraw' | 'ledger'>('deposit');
   const [guideOpen, setGuideOpen] = useState(false);
 
-  // نموذج الإيداع
   const activePayment = db.settings.paymentMethods.find((m) => m.enabled) ?? db.settings.paymentMethods[0];
   const [depAmount, setDepAmount] = useState('');
   const [depTxId, setDepTxId] = useState('');
   const [depNote, setDepNote] = useState('');
   const [depProof, setDepProof] = useState('');
 
-  // نموذج السحب
   const [binanceId, setBinanceId] = useState('');
   const [binanceName, setBinanceName] = useState('');
   const [wdAmount, setWdAmount] = useState('');
-
-  // فلتر السجل
   const [ledgerFilter, setLedgerFilter] = useState('all');
 
   const isActive = currentShareholder?.status === 'active';
-
   const wdGross = Math.max(0, Number(wdAmount) || 0);
   const feePercent = db.settings.withdrawalFeePercent;
   const wdFee = Math.round(((wdGross * feePercent) / 100) * 100) / 100;
@@ -60,7 +53,7 @@ export const PortalWalletPage: React.FC = () => {
       .filter((t) => {
         if (ledgerFilter === 'all') return true;
         if (ledgerFilter === 'deposit') return t.type === 'deposit_credit';
-        if (ledgerFilter === 'profit') return t.type === 'profit_credit';
+        if (ledgerFilter === 'payout') return t.type === 'payout_credit';
         if (ledgerFilter === 'withdraw') return t.type.startsWith('withdrawal_');
         if (ledgerFilter === 'booking') return t.type.startsWith('booking_');
         return true;
@@ -69,20 +62,21 @@ export const PortalWalletPage: React.FC = () => {
 
   if (!currentShareholder) return null;
 
+  const balance = currentShareholder.wallet.balance;
+
   const handleCopyAddress = async () => {
     try {
       await navigator.clipboard.writeText(activePayment.address);
-      toast.success('تم نسخ عنوان USDT إلى الحافظة');
+      toast.success('تم نسخ عنوان USDT');
     } catch {
-      toast.success('العنوان جاهز للنسخ يدوياً');
+      toast.success('العنوان جاهز للنسخ');
     }
   };
 
   const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = await fileToDataUrl(file);
-    setDepProof(url);
+    setDepProof(await fileToDataUrl(file));
     toast.success('تم إرفاق لقطة الشاشة');
   };
 
@@ -95,10 +89,7 @@ export const PortalWalletPage: React.FC = () => {
       proofImage: depProof,
       note: depNote,
     });
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
-    }
+    if (!res.ok) return toast.error(res.message);
     setDepAmount('');
     setDepTxId('');
     setDepNote('');
@@ -107,15 +98,8 @@ export const PortalWalletPage: React.FC = () => {
 
   const handleWithdrawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = submitWithdrawalRequest({
-      binanceId,
-      binanceName,
-      amount: Number(wdAmount),
-    });
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
-    }
+    const res = submitWithdrawalRequest({ binanceId, binanceName, amount: Number(wdAmount) });
+    if (!res.ok) return toast.error(res.message);
     setBinanceId('');
     setBinanceName('');
     setWdAmount('');
@@ -124,40 +108,25 @@ export const PortalWalletPage: React.FC = () => {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-[#0F1F38]">المحفظة والحركات المالية</h1>
+        <h1 className="text-xl sm:text-2xl font-bold text-[#0F1F38]">المحفظة الموحّدة</h1>
         <p className="text-xs sm:text-sm text-[#6B7280] mt-1">
-          السحب متاح من رصيد الأرباح فقط بحد أدنى {formatUSDT(db.settings.minWithdrawal)} ورسوم {feePercent}%.
+          محفظة واحدة للإيداع والمساهمة والسحب — الحد الأدنى للسحب {formatUSDT(db.settings.minWithdrawal)} برسوم {feePercent}%.
         </p>
       </div>
 
-      {/* ملخص الثلاث خانات */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="nx-card p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B7280]">
-            <span>رصيد الإيداعات</span>
-            <Badge tone="navy" className="text-[10px] py-0.5 px-2">للمساهمة فقط</Badge>
+      {/* بطاقة المحفظة الواحدة فقط (بدون أرباح/إيداعات وبدون رصيد معلّق) */}
+      <div className="nx-card-dark p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs text-white/70">
+            <Wallet className="w-4 h-4 text-[#C69C4E]" strokeWidth={1.75} />
+            <span>الرصيد المتاح في المحفظة</span>
           </div>
-          <div className="text-2xl font-bold text-[#0F1F38]">
-            <AnimatedNumber value={currentShareholder.wallet.depositBalance} suffix="USDT" />
-          </div>
-        </div>
-        <div className="nx-card p-4 space-y-1 border-[#BFE7D8] bg-[#FAFCFB]">
-          <div className="flex items-center justify-between text-xs text-[#0C7455]">
-            <span>رصيد الأرباح</span>
-            <Badge tone="success" className="text-[10px] py-0.5 px-2">قابل للسحب</Badge>
-          </div>
-          <div className="text-2xl font-bold text-[#0F8A65]">
-            <AnimatedNumber value={currentShareholder.wallet.profitBalance} suffix="USDT" />
+          <div className="text-3xl sm:text-4xl font-black mt-2">
+            <AnimatedNumber value={balance} suffix="USDT" />
           </div>
         </div>
-        <div className="nx-card p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B7280]">
-            <span>رصيد معلّق</span>
-            <Badge tone="warning" className="text-[10px] py-0.5 px-2">قيد المراجعة</Badge>
-          </div>
-          <div className="text-2xl font-bold text-[#92400E]">
-            <AnimatedNumber value={currentShareholder.wallet.pendingBalance} suffix="USDT" />
-          </div>
+        <div className="text-xs text-white/70 leading-6 max-w-xs">
+          يمكنك استخدام هذا الرصيد للمساهمة في الباقة وفرص التوريد أو طلب سحبه مباشرة إلى حسابك.
         </div>
       </div>
 
@@ -166,8 +135,8 @@ export const PortalWalletPage: React.FC = () => {
         activeId={tab}
         onChange={(id) => setTab(id as 'deposit' | 'withdraw' | 'ledger')}
         items={[
-          { id: 'deposit', label: 'إضافة رصيد (بينانس)', icon: ArrowDownLeft },
-          { id: 'withdraw', label: 'طلب سحب (أرباح فقط)', icon: ArrowUpRight },
+          { id: 'deposit', label: 'إيداع (USDT)', icon: ArrowDownLeft },
+          { id: 'withdraw', label: 'طلب سحب', icon: ArrowUpRight },
           { id: 'ledger', label: 'سجل الحركات', icon: Clock, count: myTransactions.length },
         ]}
       />
@@ -175,92 +144,75 @@ export const PortalWalletPage: React.FC = () => {
       {!isActive && (tab === 'deposit' || tab === 'withdraw') && (
         <div className="p-4 rounded-2xl bg-[#FEF3C7] border border-[#FDE68A] flex items-center gap-3 text-xs sm:text-sm text-[#92400E]">
           <Lock className="w-5 h-5 shrink-0" strokeWidth={1.75} />
-          <span>العمليات المالية (الإيداع والسحب) مقفلة حتى يتم تفعيل حسابك من الإدارة.</span>
+          <span>العمليات المالية (الإيداع والسحب) مقفلة حتى يتم تفعيل حسابك.</span>
         </div>
       )}
 
       {tab === 'deposit' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* بيانات التحويل وQR */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="nx-card p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-[#0F1F38]">{activePayment.name}</h2>
-                  <p className="text-xs text-[#6B7280]">الشبكة المعتمدة: {activePayment.network}</p>
-                </div>
-                <Badge tone="gold">{activePayment.network}</Badge>
+          <div className="lg:col-span-5 nx-card p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-[#0F1F38]">{activePayment.name}</h2>
+                <p className="text-xs text-[#6B7280]">الشبكة المعتمدة: {activePayment.network}</p>
               </div>
+            </div>
 
-              <div className="flex justify-center p-4 rounded-2xl bg-[#F7F8FA] border border-[#E6E9EF]">
-                {activePayment.useCustomQr && activePayment.customQrImage ? (
-                  <img
-                    src={activePayment.customQrImage}
-                    alt="رمز QR للإيداع"
-                    className="w-44 h-44 object-contain rounded-xl bg-white p-2"
-                  />
-                ) : (
-                  <div className="bg-white p-3 rounded-xl border border-[#E6E9EF]">
-                    <QRCodeSVG value={activePayment.address} size={160} fgColor="#0F1F38" />
-                  </div>
+            <div className="flex justify-center p-4 rounded-2xl bg-[#F7F8FA] border border-[#E6E9EF]">
+              {activePayment.useCustomQr && activePayment.customQrImage ? (
+                <img src={activePayment.customQrImage} alt="QR" className="w-44 h-44 object-contain rounded-xl bg-white p-2" />
+              ) : (
+                <div className="bg-white p-3 rounded-xl border border-[#E6E9EF]">
+                  <QRCodeSVG value={activePayment.address} size={160} fgColor="#0F1F38" />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#F7F8FA] border border-[#E6E9EF]">
+              <code className="text-xs font-semibold text-[#0F1F38] truncate flex-1 text-left" dir="ltr">
+                {activePayment.address}
+              </code>
+              <Button size="sm" variant="secondary" icon={Copy} onClick={handleCopyAddress}>
+                نسخ
+              </Button>
+            </div>
+
+            <div className="rounded-xl border border-[#E6E9EF] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setGuideOpen((v) => !v)}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#F7F8FA] text-xs font-bold text-[#0F1F38]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <HelpCircle className="w-4 h-4 text-[#0F8A65]" strokeWidth={1.75} />
+                  طريقة التحويل خطوة بخطوة
+                </span>
+                <ChevronDown className={cn('w-4 h-4 transition-transform', guideOpen && 'rotate-180')} strokeWidth={1.75} />
+              </button>
+              <AnimatePresence>
+                {guideOpen && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    className="overflow-hidden"
+                  >
+                    <ol className="p-3.5 space-y-2 text-xs text-[#4B5563] leading-6 list-decimal list-inside bg-white">
+                      {activePayment.guideSteps.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                  </motion.div>
                 )}
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-semibold text-[#6B7280]">عنوان الإيداع (USDT)</span>
-                <div className="flex items-center gap-2 p-2.5 rounded-xl bg-[#F7F8FA] border border-[#E6E9EF]">
-                  <code className="text-xs font-semibold text-[#0F1F38] truncate flex-1 text-left" dir="ltr">
-                    {activePayment.address}
-                  </code>
-                  <Button size="sm" variant="secondary" icon={Copy} onClick={handleCopyAddress}>
-                    نسخ
-                  </Button>
-                </div>
-              </div>
-
-              {/* دليل الخطوات */}
-              <div className="rounded-xl border border-[#E6E9EF] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setGuideOpen((v) => !v)}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#F7F8FA] text-xs font-bold text-[#0F1F38]"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <HelpCircle className="w-4 h-4 text-[#0F8A65]" strokeWidth={1.75} />
-                    طريقة التحويل عبر بينانس خطوة بخطوة
-                  </span>
-                  <ChevronDown
-                    className={cn('w-4 h-4 transition-transform', guideOpen && 'rotate-180')}
-                    strokeWidth={1.75}
-                  />
-                </button>
-                <AnimatePresence>
-                  {guideOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
-                    >
-                      <ol className="p-3.5 space-y-2 text-xs text-[#4B5563] leading-6 list-decimal list-inside bg-white">
-                        {activePayment.guideSteps.map((step, i) => (
-                          <li key={i}>{step}</li>
-                        ))}
-                      </ol>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+              </AnimatePresence>
             </div>
           </div>
 
-          {/* نموذج تأكيد الإيداع */}
           <form onSubmit={handleDepositSubmit} className="lg:col-span-7 nx-card p-5 sm:p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#0F1F38]">إرسال تأكيد الإيداع للمراجعة</h2>
+            <h2 className="text-base font-bold text-[#0F1F38]">إرسال تأكيد الإيداع</h2>
             <p className="text-xs text-[#6B7280]">
-              بعد التحويل عبر بينانس، أرفق لقطة شاشة العملية ليتم اعتمادها وإضافة الرصيد إلى خانة «رصيد الإيداعات».
+              بعد التحويل، أرفق لقطة شاشة العملية ليتم اعتمادها وإضافة المبلغ مباشرة إلى محفظتك الموحّدة.
             </p>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FieldLabel label="المبلغ المحوّل (USDT)" required>
                 <input
@@ -271,7 +223,7 @@ export const PortalWalletPage: React.FC = () => {
                   disabled={!isActive}
                   value={depAmount}
                   onChange={(e) => setDepAmount(e.target.value)}
-                  placeholder="مثال: 2500"
+                  placeholder="مثال: 500"
                   className={`${inputClass} tabular-nums`}
                 />
               </FieldLabel>
@@ -293,28 +245,18 @@ export const PortalWalletPage: React.FC = () => {
               </div>
               <label className={cn('block', isActive ? 'cursor-pointer' : 'opacity-50 pointer-events-none')}>
                 <input type="file" accept="image/*" className="hidden" onChange={handleProofUpload} />
-                <div className="h-36 rounded-2xl border-2 border-dashed border-[#D4D9E2] bg-[#F7F8FA] hover:border-[#0F1F38] flex flex-col items-center justify-center p-3 overflow-hidden transition-colors">
+                <div className="h-36 rounded-2xl border-2 border-dashed border-[#D4D9E2] bg-[#F7F8FA] flex flex-col items-center justify-center p-3 overflow-hidden">
                   {depProof ? (
-                    <img src={depProof} alt="لقطة الشاشة" className="h-full object-contain rounded-xl" />
+                    <img src={depProof} alt="الإيصال" className="h-full object-contain rounded-xl" />
                   ) : (
-                    <div className="text-center space-y-1.5 text-[#6B7280]">
-                      <Upload className="w-6 h-6 mx-auto" strokeWidth={1.75} />
-                      <div className="text-xs font-semibold">اضغط لرفع صورة الإيصال</div>
-                    </div>
+                    <div className="text-xs text-[#6B7280] font-semibold">اضغط لرفع صورة الإيصال</div>
                   )}
                 </div>
               </label>
             </div>
 
-            <FieldLabel label="ملاحظة للإدارة" hint="اختياري">
-              <textarea
-                rows={2}
-                disabled={!isActive}
-                value={depNote}
-                onChange={(e) => setDepNote(e.target.value)}
-                placeholder="أي تفاصيل إضافية عن التحويل"
-                className={textareaClass}
-              />
+            <FieldLabel label="ملاحظة" hint="اختياري">
+              <textarea rows={2} disabled={!isActive} value={depNote} onChange={(e) => setDepNote(e.target.value)} className={textareaClass} />
             </FieldLabel>
 
             <Button type="submit" variant="accent" fullWidth size="lg" disabled={!isActive}>
@@ -327,10 +269,9 @@ export const PortalWalletPage: React.FC = () => {
       {tab === 'withdraw' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form onSubmit={handleWithdrawSubmit} className="lg:col-span-7 nx-card p-5 sm:p-6 space-y-4">
-            <h2 className="text-base font-bold text-[#0F1F38]">طلب سحب أرباح إلى بينانس</h2>
+            <h2 className="text-base font-bold text-[#0F1F38]">طلب سحب من المحفظة</h2>
             <p className="text-xs text-[#6B7280] leading-6">
-              متاح السحب من <strong>رصيد الأرباح فقط</strong> ({formatUSDT(currentShareholder.wallet.profitBalance)}).
-              مدة المعالجة: {db.settings.withdrawalProcessingLabel}.
+              متاح السحب من كامل رصيد محفظتك ({formatUSDT(balance)}). الحد الأدنى {formatUSDT(db.settings.minWithdrawal)} • مدة المعالجة: {db.settings.withdrawalProcessingLabel}.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -341,7 +282,7 @@ export const PortalWalletPage: React.FC = () => {
                   disabled={!isActive}
                   value={binanceId}
                   onChange={(e) => setBinanceId(e.target.value)}
-                  placeholder="مثال: 738291045"
+                  placeholder="738291045"
                   className={`${inputClass} text-left tabular-nums`}
                 />
               </FieldLabel>
@@ -351,17 +292,13 @@ export const PortalWalletPage: React.FC = () => {
                   disabled={!isActive}
                   value={binanceName}
                   onChange={(e) => setBinanceName(e.target.value)}
-                  placeholder="الاسم الكامل كما في الحساب"
+                  placeholder="الاسم الكامل"
                   className={inputClass}
                 />
               </FieldLabel>
             </div>
 
-            <FieldLabel
-              label="المبلغ المطلوب سحبه (USDT)"
-              required
-              hint={`الحد الأدنى ${db.settings.minWithdrawal} — المتاح ${formatUSDT(currentShareholder.wallet.profitBalance, false)}`}
-            >
+            <FieldLabel label="المبلغ المطلوب سحبه (USDT)" required hint={`الحد الأدنى ${db.settings.minWithdrawal}`}>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -376,37 +313,27 @@ export const PortalWalletPage: React.FC = () => {
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={!isActive || currentShareholder.wallet.profitBalance <= 0}
-                  onClick={() => setWdAmount(String(currentShareholder.wallet.profitBalance))}
+                  disabled={!isActive || balance <= 0}
+                  onClick={() => setWdAmount(String(balance))}
                 >
-                  الأقصى
+                  الكل
                 </Button>
               </div>
             </FieldLabel>
 
-            {wdGross > currentShareholder.wallet.profitBalance && (
+            {wdGross > balance && (
               <div className="p-3 rounded-xl bg-[#FEF3F2] border border-[#FECACA] text-xs text-[#B42318]">
-                المبلغ المدخل يتجاوز رصيد الأرباح المتاح للسحب.
+                المبلغ المطلوب يتجاوز الرصيد المتاح في محفظتك.
               </div>
             )}
 
-            <Button
-              type="submit"
-              variant="primary"
-              fullWidth
-              size="lg"
-              disabled={!isActive || wdGross > currentShareholder.wallet.profitBalance}
-            >
+            <Button type="submit" fullWidth size="lg" disabled={!isActive || wdGross > balance}>
               تأكيد إرسال طلب السحب
             </Button>
           </form>
 
-          {/* ملخص احتساب الرسوم والصافي لحظياً */}
           <div className="lg:col-span-5 nx-card-dark p-6 text-white space-y-5 h-fit">
-            <div className="flex items-center gap-2 text-xs text-white/70">
-              <Wallet className="w-4 h-4 text-[#C69C4E]" strokeWidth={1.75} />
-              <span>ملخص السحب اللحظي</span>
-            </div>
+            <div className="text-xs text-white/70 font-semibold">ملخص السحب اللحظي</div>
             <div className="space-y-3 text-sm">
               <div className="flex items-center justify-between py-2 border-b border-white/10">
                 <span className="text-white/70">المبلغ المطلوب</span>
@@ -417,14 +344,14 @@ export const PortalWalletPage: React.FC = () => {
                 <AnimatedNumber value={wdFee} prefix="-" suffix="USDT" className="font-semibold text-[#E8C984]" />
               </div>
               <div className="pt-2">
-                <div className="text-xs text-white/60">الصافي المستلم في بينانس</div>
+                <div className="text-xs text-white/60">الصافي المستلم</div>
                 <div className="text-3xl font-black text-[#4ADE80] mt-1">
                   <AnimatedNumber value={wdNet} suffix="USDT" />
                 </div>
               </div>
             </div>
             <p className="text-[11px] text-white/65 leading-6">
-              عند إرسال الطلب ينتقل المبلغ من «رصيد الأرباح» إلى «رصيد معلّق». في حال رفض الطلب يعود المبلغ كاملاً تلقائياً إلى رصيد الأرباح.
+              يُخصم المبلغ من محفظتك فور إرسال الطلب، وإذا لم يُعتمد من الإدارة يعود تلقائياً إلى رصيد محفظتك.
             </p>
           </div>
         </div>
@@ -436,7 +363,7 @@ export const PortalWalletPage: React.FC = () => {
             {[
               { id: 'all', label: 'الكل' },
               { id: 'deposit', label: 'إيداعات' },
-              { id: 'profit', label: 'أرباح' },
+              { id: 'payout', label: 'دفعات وعوائد' },
               { id: 'booking', label: 'حجوزات' },
               { id: 'withdraw', label: 'سحوبات' },
             ].map((f) => (
@@ -457,30 +384,19 @@ export const PortalWalletPage: React.FC = () => {
           </div>
 
           {myTransactions.length === 0 ? (
-            <EmptyState
-              icon={Clock}
-              title="لا توجد حركات مطابقة"
-              description="ستظهر هنا جميع الإيداعات والأرباح وطلبات الحجز والسحب."
-            />
+            <EmptyState icon={Clock} title="لا توجد حركات مطابقة" description="ستظهر هنا جميع الإيداعات والدفعات وطلبات الحجز والسحب." />
           ) : (
             <div className="nx-card overflow-hidden">
               <div className="divide-y divide-[#E6E9EF]">
                 {myTransactions.map((tx) => {
                   const isIn = tx.direction === 'in';
-                  const isHold = tx.direction === 'hold';
-                  const pillLabel = isIn ? 'مكتملة' : isHold ? 'قيد المراجعة' : 'منفّذة';
-                  const pillClass = isIn
-                    ? 'border-[#BFE7D8] text-[#0C7455] bg-[#E7F5F0]/50'
-                    : isHold
-                    ? 'border-[#FDE68A] text-[#92400E] bg-[#FEF3C7]/45'
-                    : 'border-[#E6E9EF] text-[#4B5563] bg-white';
                   return (
-                    <div key={tx.id} className="px-4 sm:px-5 py-4 flex items-center justify-between gap-3 hover:bg-[#F7F8FA]/60 transition-colors">
+                    <div key={tx.id} className="px-4 sm:px-5 py-4 flex items-center justify-between gap-3 hover:bg-[#F7F8FA]/60">
                       <div className="flex items-center gap-3.5 min-w-0">
                         {isIn ? (
                           <ArrowUpRight className="w-4 h-4 text-[#0F8A65] shrink-0" strokeWidth={1.9} />
                         ) : (
-                          <ArrowDownLeft className={cn('w-4 h-4 shrink-0', isHold ? 'text-[#92400E]' : 'text-[#0F1F38]')} strokeWidth={1.9} />
+                          <ArrowDownLeft className="w-4 h-4 text-[#0F1F38] shrink-0" strokeWidth={1.9} />
                         )}
                         <div className="min-w-0">
                           <div className="text-xs sm:text-sm font-bold text-[#0F1F38] truncate">{tx.title}</div>
@@ -490,20 +406,12 @@ export const PortalWalletPage: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span
-                          className={cn(
-                            'text-xs sm:text-sm font-bold tabular-nums',
-                            isIn ? 'text-[#0F8A65]' : isHold ? 'text-[#92400E]' : 'text-[#0F1F38]'
-                          )}
-                          dir="ltr"
-                        >
-                          {isIn ? '+' : '-'}{formatUSDT(tx.amount)}
-                        </span>
-                        <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded-full border', pillClass)}>
-                          {pillLabel}
-                        </span>
-                      </div>
+                      <span
+                        className={cn('text-xs sm:text-sm font-bold tabular-nums shrink-0', isIn ? 'text-[#0F8A65]' : 'text-[#0F1F38]')}
+                        dir="ltr"
+                      >
+                        {isIn ? '+' : '-'}{formatUSDT(tx.amount)}
+                      </span>
                     </div>
                   );
                 })}
